@@ -94,6 +94,11 @@ function renderRepost(row, opts) {
   </article>`;
 }
 
+const showCount = (post) => {
+  const mine = post.authorId === state.user?.id;
+  return mine ? state.settings.showHypeCounts : !state.settings.hideOtherCounts;
+};
+
 function shouldClamp(body) {
   return body.length > CLAMP_CHARS || body.split('\n').length > CLAMP_LINES;
 }
@@ -136,7 +141,7 @@ export function renderPost(post, opts = {}) {
       ${post.kind === 'game' ? renderGameEmbed(post) : ''}
       ${post.quoteOf || post.quoted ? renderQuote(post) : ''}
       <div class="post-actions">
-        <button type="button" class="action hype ${post.hyped ? 'on' : ''}" data-action="hype" aria-pressed="${post.hyped ? 'true' : 'false'}" aria-label="Dar hype" title="Hype">${icon('flame', { size: 19 })}<span class="count">${s.showHypeCounts || post.authorId !== state.user?.id ? formatCount(post.hypeCount) : ''}</span></button>
+        <button type="button" class="action hype ${post.hyped ? 'on' : ''}" data-action="hype" aria-pressed="${post.hyped ? 'true' : 'false'}" aria-label="Dar hype" title="Hype">${icon('flame', { size: 19 })}<span class="count">${showCount(post) ? formatCount(post.hypeCount) : ''}</span></button>
         <button type="button" class="action comment" data-action="comment" aria-label="Comentar" title="Comentar">${icon('message', { size: 19 })}<span class="count">${post.commentCount ? formatCount(post.commentCount) : ''}</span></button>
         <button type="button" class="action repost ${post.reposted ? 'on' : ''}" data-action="repost" aria-pressed="${post.reposted ? 'true' : 'false'}" aria-label="Repostear o citar" title="Repostear o citar">${icon('repeat', { size: 19 })}<span class="count">${post.repostCount ? formatCount(post.repostCount) : ''}</span></button>
         <button type="button" class="action share" data-action="share" aria-label="Compartir" title="Compartir">${icon('share', { size: 19 })}</button>
@@ -173,7 +178,7 @@ export function refreshPostEls(post) {
       hype.classList.toggle('on', !!post.hyped);
       hype.setAttribute('aria-pressed', post.hyped ? 'true' : 'false');
       const c = hype.querySelector('.count');
-      if (c && (state.settings.showHypeCounts || post.authorId !== state.user?.id)) c.textContent = formatCount(post.hypeCount);
+      if (c && showCount(post)) c.textContent = formatCount(post.hypeCount);
     }
     const com = el.querySelector('[data-action="comment"] .count');
     if (com) com.textContent = post.commentCount ? formatCount(post.commentCount) : '';
@@ -399,6 +404,12 @@ function postMenu(post, anchor) {
     items.push({ label: 'No me interesa', icon: 'eyeOff', onClick: () => { updateSettings({ hiddenPosts: [...state.settings.hiddenPosts, post.id].slice(-500) }); bus.emit('post:delete', { id: post.id }); toast('Verás menos posts como este', { action: { label: 'Deshacer', onClick: () => { updateSettings({ hiddenPosts: state.settings.hiddenPosts.filter((x) => x !== post.id) }); toast('Recarga para verlo de nuevo'); } } }); } });
     items.push({ label: `Silenciar a @${post.author?.username}`, icon: 'volumeX', onClick: () => { updateSettings({ mutedUsers: [...new Set([...state.settings.mutedUsers, post.author.username])] }); toast(`Silenciaste a @${post.author.username}. Puedes revertirlo en Ajustes → Contenido.`); bus.emit('filters:change'); } });
     items.push({ label: 'Reportar', icon: 'alert', danger: true, onClick: () => toast('Gracias. Revisaremos este post 🙏') });
+  }
+  if (state.user?.isAdmin && !mine && post.author) {
+    items.push({ divider: true }, { header: '🛡️ Admin' },
+      { label: 'Eliminar (admin)', icon: 'trash', danger: true, onClick: async () => (await import('../views/admin-panel.js')).adminDeletePost(post) },
+      { label: `Strike a @${post.author.username}`, icon: 'alert', onClick: async () => (await import('../views/admin-panel.js')).strikeUser(post.author) },
+      { label: post.author.banned ? `Desbanear a @${post.author.username}` : `Banear a @${post.author.username}`, icon: 'shield', danger: !post.author.banned, onClick: async () => (await import('../views/admin-panel.js')).setBan(post.author, !post.author.banned) });
   }
   openMenu(anchor, items);
 }

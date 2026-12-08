@@ -3,7 +3,7 @@
 import { bus, state, postKinds } from '../core/store.js';
 import { uuid, extractTags, extractMentions, normalize, pick, shuffle, excerpt, slugify, sleep } from '../core/utils.js';
 import { putBlob, clearBlobs } from './media-store.js';
-import { BOTS, POSTS, GROUPS, PROJECTS, SHORT_VIDEOS, DEMO_STORIES } from './seed.js';
+import { BOTS, POSTS, GROUPS, PROJECTS, SHORT_VIDEOS, DEMO_STORIES, LONG_VIDEOS } from './seed.js';
 
 const DB_KEY = 'hype:db:v1';
 const H = 3600e3, D = 24 * H;
@@ -158,6 +158,17 @@ export class LocalBackend {
     d.seenStories ||= [];
     d.posts.forEach((p) => { p.repostCount ??= 0; p.repostOf ??= null; p.quoteOf ??= null; });
     d.messages.forEach((m) => { m.media ??= null; });
+    d.admin ||= { claimedBy: null, claimedAt: null };
+    d.strikes ||= [];
+    d.bannedWords ||= [];
+    for (const v of LONG_VIDEOS) {
+      if (d.posts.some((p) => p.id === v.id) || !d.users[v.author]) continue;
+      d.posts.push({
+        id: v.id, kind: 'post', authorId: v.author, body: v.body, media: [{ type: 'video', url: v.url, poster: v.poster, alt: '', filter: 'none', width: 1280, height: 720, duration: v.duration }],
+        poll: null, groupId: null, projectId: null, game: null, threadRootId: null, threadIndex: 0, threadCount: 1, visibility: 'public', sensitive: false,
+        tags: extractTags(v.body), hypeCount: v.hype, commentCount: 0, repostCount: 0, repostOf: null, quoteOf: null, createdAt: nowIso(v.agoH * H), editedAt: null,
+      });
+    }
   }
 
   _persist(now = false) {
@@ -190,6 +201,7 @@ export class LocalBackend {
       avatarEmoji: u.avatarEmoji || '', bannerUrl: u.bannerUrl || '', links: u.links || [], interests: u.interests || [],
       dmPolicy: u.dmPolicy || 'everyone', verified: !!u.verified, isBot: !!u.isBot, createdAt: u.createdAt,
       pinnedPostId: u.pinnedPostId || null,
+      isAdmin: !!this.db.admin?.claimedBy && this.db.admin.claimedBy === u.id, banned: !!u.banned, strikes: u.strikes || 0,
     };
     if (full) {
       const meId = this.db.me;
@@ -535,7 +547,7 @@ export class LocalBackend {
   }
 
   async createPost({ parts, kind = 'post', visibility = 'public', groupId = null, sensitive = false, projectId = null, game = null, quoteOf = null }, { onProgress } = {}) {
-    const me = this._requireMe();
+    const me = this._checkAllowed((parts || []).map((p) => p.body || '').join('\n'));
     if (!parts?.length) throw new Error('El post está vacío');
     if (groupId && !this._isMember(groupId)) throw new Error('Únete al grupo para publicar en él');
     const rootId = uuid();
@@ -572,6 +584,88 @@ export class LocalBackend {
     bus.emit('post:new', root);
     this._scheduleReactions(created[0]);
     return root;
+  }
+
+  // ---------------- moderación (admin) ----------------
+  _requireAdmin() {
+    const me = this._requireMe();
+    if (this.db.admin.claimedBy !== me.id) throw new Error('Solo un admin puede hacer esto');
+    return me;
+  }
+
+  _checkAllowed(text = '') {
+    const me = this._requireMe();
+    if (me.banned) throw new Error('Tu cuenta está suspendida por la moderación');
+    const low = String(text).toLowerCase();
+    if (this.db.bannedWords.some((w) => w && low.includes(w))) throw new Error('Tu post contiene una palabra prohibida por la moderación');
+    return me;
+  }
+
+  async adminStatus() { return { claimed: !!this.db.admin.claimedBy, isAdmin: !!this.me && this.db.admin.claimedBy === this.me.id }; }
+
+  async claimAdmin(code) {
+    const me = this._requireMe();
+    if (this.db.admin.claimedBy) throw new Error('El puesto de admin ya está ocupado');
+    if (String(code || '').trim() !== '2112') { await sleep(800); throw new Error('Código incorrecto'); }
+    this.db.admin = { claimedBy: me.id, claimedAt: nowIso() };
+    this._persist(true);
+    const prof = this.currentUser;
+    bus.emit('profile:update', prof);
+    return prof;
+  }
+
+  async getModeration() { return { bannedWords: [...this.db.bannedWords] }; }
+
+  async adminSetBannedWords(words) {
+    this._requireAdmin();
+    this.db.bannedWords = [...new Set((words || []).map((w) => String(w).trim().toLowerCase()).filter(Boolean))];
+    this._persist();
+    return this.getModeration();
+  }
+
+  async adminDeletePost(id) {
+    this._requireAdmin();
+    if (!this.db.posts.some((x) => x.id === id)) throw new Error('El post ya no existe');
+    this._removePost(id);
+  }
+
+  async adminStrike(userId, reason = '') {
+    const me = this._requireAdmin();
+    if (userId === me.id) throw new Error('No puedes darte un strike a ti');
+    const u = this.db.users[userId];
+    if (!u) throw new Error('Usuario no encontrado');
+    this.db.strikes.push({ id: uuid(), userId, adminId: me.id, reason: String(reason).slice(0, 300), createdAt: nowIso() });
+    u.strikes = (u.strikes || 0) + 1;
+    if (u.strikes >= 3) u.banned = true;
+    this._persist();
+    return { strikes: u.strikes, banned: !!u.banned };
+  }
+
+  async adminSetBan(userId, banned) {
+    const me = this._requireAdmin();
+    if (userId === me.id) throw new Error('No puedes banearte a ti');
+    const u = this.db.users[userId];
+    if (!u) throw new Error('Usuario no encontrado');
+    u.banned = !!banned;
+    if (!banned) { u.strikes = 0; this.db.strikes = this.db.strikes.filter((x) => x.userId !== userId); }
+    this._persist();
+  }
+
+  async adminUsers(q = '') {
+    this._requireAdmin();
+    const n = normalize(q);
+    return Object.values(this.db.users).filter((u) => !n || normalize(`${u.username} ${u.displayName}`).includes(n))
+      .map((u) => this._profile(u, { full: true })).sort((a, b) => (b.strikes - a.strikes) || a.username.localeCompare(b.username)).slice(0, 60);
+  }
+
+  async adminStats() {
+    this._requireAdmin();
+    const posts = this.db.posts;
+    return {
+      users: Object.keys(this.db.users).length, posts: posts.filter((p) => p.kind !== 'short' && p.kind !== 'repost').length,
+      videos: posts.filter((p) => p.media?.some((m) => m.type === 'video')).length,
+      banned: Object.values(this.db.users).filter((u) => u.banned).length, strikes: this.db.strikes.length,
+    };
   }
 
   // ---------------- reposts ----------------
@@ -633,6 +727,10 @@ export class LocalBackend {
     const p = this.db.posts.find((x) => x.id === id);
     if (!p || p.authorId !== this.db.me) throw new Error('No puedes borrar este post');
     if (p.kind === 'repost') { await this.unrepost(p.repostOf); bus.emit('post:delete', { id }); return; }
+    this._removePost(id);
+  }
+
+  _removePost(id) {
     const ids = new Set([id, ...this.db.posts.filter((x) => x.threadRootId === id).map((x) => x.id)]);
     this.db.posts = this.db.posts.filter((x) => !ids.has(x.id) && !(x.kind === 'repost' && ids.has(x.repostOf)));
     this.db.posts.forEach((x) => { if (ids.has(x.quoteOf)) x.quoteOf = null; });
@@ -695,7 +793,7 @@ export class LocalBackend {
   }
 
   async addComment(postId, body) {
-    const me = this._requireMe();
+    const me = this._checkAllowed(body);
     const p = this.db.posts.find((x) => x.id === postId);
     if (!p) throw new Error('Post no encontrado');
     const text = String(body || '').trim();
@@ -1189,7 +1287,7 @@ export class LocalBackend {
   async resolveDmMedia() { return {}; }
 
   async sendMessage(conversationId, body, media = null) {
-    const me = this._requireMe();
+    const me = this._checkAllowed();
     const c = this.db.conversations.find((x) => x.id === conversationId && x.members.includes(me.id));
     if (!c) throw new Error('Conversación no encontrada');
     const text = String(body || '').trim().slice(0, 4000);
@@ -1250,7 +1348,7 @@ export class LocalBackend {
   }
 
   async createStory({ file = null, mediaType = 'image', caption = '', bg = null, filter = 'none', poster = null, width = 0, height = 0, duration = 0 }) {
-    const me = this._requireMe();
+    const me = this._checkAllowed(caption);
     const text = String(caption || '').trim().slice(0, 300);
     let media = null;
     if (file) media = { type: mediaType, url: await this.uploadMedia(file), poster: poster ? await this.uploadMedia(poster) : '', filter, width, height, duration };

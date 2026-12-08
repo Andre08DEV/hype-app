@@ -126,7 +126,7 @@ export async function render(el, ctx) {
       <div class="top">${avatar(u, 'xxl')}<div class="row" style="gap:8px">
         ${me ? html`<button class="btn btn-outline" data-edit>${icon('edit', { size: 16 })} Editar perfil</button>` : html`${state.user ? html`<button class="icon-btn" data-call-user title="Videollamada" aria-label="Videollamada" style="border:1px solid var(--border-strong)">${icon('video', { size: 18 })}</button><button class="icon-btn" data-dm title="Mensaje" aria-label="Enviar mensaje" style="border:1px solid var(--border-strong)">${icon('mail', { size: 18 })}</button>` : ''}${followBtn(u, { size: 'md' })}`}
       </div></div>
-      <div><h1>${u.displayName}${verified(u)}</h1><div class="row" style="gap:8px"><span class="dim">@${u.username}</span>${u.followsYou ? html`<span class="follows-you">Te sigue</span>` : ''}</div></div>
+      <div><h1>${u.displayName}${verified(u)}${u.isAdmin ? html` <span class="pill accent" style="vertical-align:middle">🛡️ Admin</span>` : ''}${u.banned ? html` <span class="pill" style="vertical-align:middle;color:var(--danger)">🚫 Suspendida</span>` : ''}</h1><div class="row" style="gap:8px"><span class="dim">@${u.username}</span>${u.followsYou ? html`<span class="follows-you">Te sigue</span>` : ''}</div></div>
       ${u.bio ? html`<div class="md">${renderMarkdown(u.bio, { compact: true })}</div>` : me ? html`<button class="btn btn-ghost btn-sm" data-edit style="align-self:flex-start">${icon('plus', { size: 14 })} Añade una bio</button>` : ''}
       <div class="profile-links">
         ${u.links.map((l) => html`<a href="${safeUrl(l.url)}" target="_blank" rel="noopener noreferrer">${icon('link', { size: 14 })} ${l.label}</a>`)}
@@ -138,6 +138,7 @@ export async function render(el, ctx) {
         <button data-list="followers"><b data-followers>${formatCount(u.followers)}</b> seguidores</button>
         <span>🔥 <b>${formatCount(u.hypeReceived)}</b> hype recibido</span>
       </div>
+      ${state.user?.isAdmin && !me ? html`<div class="row-wrap" style="gap:8px"><span class="small dim">🛡️ Admin · ⚠️ ${u.strikes || 0}/3</span><button class="btn btn-secondary btn-sm" data-admin-strike>⚠️ Strike</button><button class="btn ${u.banned ? 'btn-ghost' : 'btn-danger'} btn-sm" data-admin-ban>${u.banned ? 'Desbanear' : 'Banear'}</button></div>` : ''}
       <div data-badges>${badgeRow(computeAchievements(u))}</div>
     </div>
     <div class="tabs" data-profile-tabs>${[['posts', 'Posts'], ['shorts', 'Shorts'], ['proyectos', 'Proyectos'], ['juegos', 'Juegos'], ['logros', '🏅 Logros'], ...(me ? [['hype', '🔥 Hype dado']] : [])].map(([k, l]) => html`<button class="tab ${tab === k ? 'active' : ''}" data-tab="${k}">${l}</button>`)}</div>
@@ -205,6 +206,8 @@ export async function render(el, ctx) {
       return;
     }
     if (e.target.closest('[data-edit]')) { openEditProfile(); return; }
+    if (e.target.closest('[data-admin-strike]')) { const m = await import('./admin-panel.js'); if (await m.strikeUser(u)) navigate(`/u/${encodeURIComponent(u.username)}`, { replace: true }); return; }
+    if (e.target.closest('[data-admin-ban]')) { const m = await import('./admin-panel.js'); if (await m.setBan(u, !u.banned)) navigate(`/u/${encodeURIComponent(u.username)}`, { replace: true }); return; }
     const l = e.target.closest('[data-list]');
     if (l) { openFollowList(u, l.dataset.list); return; }
     if (e.target.closest('[data-call-user]')) {

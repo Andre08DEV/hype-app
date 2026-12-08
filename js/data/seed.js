@@ -116,3 +116,11 @@ export const DEMO_STORIES = [
   { author: 'u-diego', caption: 'Día 13 construyendo en público: ¡1.000 usuarios! 🚀', bg: ['#f97316', '#ef4444'] },
   { author: 'u-kai', media: { type: 'image', url: pic('story-arcade', 720, 1280) }, caption: '¿Alguien me supera en Esquiva Orbital? 🛸' },
 ];
+
+// Vídeos largos de ejemplo (películas abiertas de la Blender Foundation, CC BY).
+const GTV = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample';
+export const LONG_VIDEOS = [
+  { id: 'post-long-bunny', author: 'u-kai', agoH: 5, hype: 212, url: `${GTV}/BigBuckBunny.mp4`, poster: `${GTV}/images/BigBuckBunny.jpg`, duration: 596, body: '**Big Buck Bunny** completo 🐰 Un clásico del cine abierto hecho con Blender. Perfecto para probar el reproductor: la velocidad y el «seguir por donde ibas» se ajustan en Ajustes → Vídeos. #cine #blender' },
+  { id: 'post-long-sintel', author: 'u-valen', agoH: 30, hype: 148, url: `${GTV}/Sintel.mp4`, poster: `${GTV}/images/Sintel.jpg`, duration: 888, body: '**Sintel** 🐉 cortometraje de animación (Blender Foundation, CC BY). La iluminación de las escenas de nieve es una clase de color. #animación #diseño' },
+  { id: 'post-long-steel', author: 'u-diego', agoH: 52, hype: 97, url: `${GTV}/TearsOfSteel.mp4`, poster: `${GTV}/images/TearsOfSteel.jpg`, duration: 734, body: '**Tears of Steel** 🤖 efectos visuales y robots, todo con herramientas libres. ¿Qué escena os gustó más? #vfx #cine' },
+];

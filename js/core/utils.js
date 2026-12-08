@@ -202,7 +202,7 @@ export function gradientFor(seed) {
   const h = hashString(String(seed || 'hype'));
   const h1 = h % 360;
   const h2 = (h1 + 40 + ((h >> 9) % 80)) % 360;
-  return [`hsl(${h1} 78% 58%)`, `hsl(${h2} 82% 56%)`];
+  return [`hsl(${h1} 22% 46%)`, `hsl(${h2} 18% 36%)`];
 }
 
 export function excerpt(text, max = 140) {

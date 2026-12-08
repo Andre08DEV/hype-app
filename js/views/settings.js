@@ -2,6 +2,7 @@
 import { html, $, $$ } from '../core/dom.js';
 import { icon } from '../core/icons.js';
 import { state, bus, updateSettings, resetSettings, ACCENTS, AI_MODELS } from '../core/store.js';
+import { mountAdmin, showAdminSection } from './admin-panel.js';
 import { api, cloudConfig } from '../data/api.js';
 import { formatBytes, downloadFile } from '../core/utils.js';
 import { toast, toastError, confirmDialog, promptDialog, setLoading, switchHtml } from '../core/ui.js';
@@ -17,6 +18,7 @@ const SECTIONS = [
   { id: 'cuenta', label: 'Cuenta', icon: 'user' },
   { id: 'apariencia', label: 'Apariencia', icon: 'palette' },
   { id: 'contenido', label: 'Feed y filtros', icon: 'filter' },
+  { id: 'videos', label: 'Vídeos', icon: 'video' },
   { id: 'privacidad', label: 'Privacidad', icon: 'shield' },
   { id: 'notificaciones', label: 'Notificaciones', icon: 'bell' },
   { id: 'llamadas', label: 'Llamadas', icon: 'video' },
@@ -27,6 +29,7 @@ const SECTIONS = [
   { id: 'datos', label: 'Datos', icon: 'database' },
   { id: 'atajos', label: 'Atajos', icon: 'keyboard' },
   { id: 'avanzado', label: 'Avanzado', icon: 'code' },
+  { id: 'admin', label: 'Admin', icon: 'shield' },
 ];
 
 const get = (path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), state.settings);
@@ -187,6 +190,22 @@ function secDatos() {
       ${api.mode === 'local' ? html`<div class="set-row"><span class="meta"><b style="color:var(--danger)">Borrar datos de la demo</b><span>Elimina tu perfil local, posts, fotos y vídeos guardados, y recarga el contenido de ejemplo.</span></span><button class="btn btn-danger btn-sm" data-reset-demo>Borrar</button></div>` : ''}`)}`;
 }
 
+function secVideos() {
+  return html`<h2>Vídeos</h2>
+    ${group('Reproducción', html`${seg('videoSpeed', 'Velocidad por defecto', 'Se aplica a todos los vídeos al empezar.', [[0.75, '0,75×'], [1, '1×'], [1.25, '1,25×'], [1.5, '1,5×'], [2, '2×']])}
+      ${toggle('resumeVideos', 'Seguir por donde ibas', 'En vídeos de más de 1 minuto, Hype recuerda el punto en el que lo dejaste.')}
+      ${toggle('loopShortVideos', 'Repetir clips cortos', 'Los vídeos de menos de 1 minuto vuelven a empezar al terminar.')}
+      ${toggle('autoplayVideos', 'Reproducir vídeos automáticamente', 'En el feed, al aparecer en pantalla (en silencio).')}
+      ${toggle('muteVideos', 'Empezar en silencio')}`)}
+    ${group('Inicio', html`${toggle('showStories', 'Mostrar la barra de historias')}
+      ${toggle('hideOtherCounts', 'Modo zen', 'Oculta los números de hype de los posts de los demás para que no te comparen.')}`)}
+    ${group('Subidas', html`<div class="set-block small muted" style="line-height:1.7">Vídeos largos: hasta <b>${api.mode === 'cloud' ? (Number(window.HYPE_CONFIG?.maxVideoMB) || 50) : 1024} MB</b> por vídeo${api.mode === 'cloud' ? ' (límite de tu plan de Supabase; se cambia con maxVideoMB en config.js)' : ' en modo demo'}. Los ves todos en la sección <a href="#/videos" style="color:var(--accent-text);font-weight:700">Vídeos</a>.</div>`)}`;
+}
+
+function secAdmin() {
+  return html`<h2>Admin 🛡️</h2><div data-admin-host></div>`;
+}
+
 function secAvanzado() {
   return html`<h2>Avanzado</h2>
     ${group('Demo', html`${toggle('simulateActivity', 'Simular actividad en modo demo', 'Usuarios de ejemplo reaccionan a tus posts, votan encuestas y publican de vez en cuando.')}`)}
@@ -195,12 +214,13 @@ function secAvanzado() {
     ${group('Acerca de', html`<div class="set-row"><img src="assets/icon.svg" alt="" width="40" height="40" style="border-radius:12px"><span class="meta"><b>Hype ${APP_VERSION}</b><span>Red social para creadores · ${api.mode === 'cloud' ? 'Supabase' : 'demo local'} · Gemini</span></span></div>`)}`;
 }
 
-const RENDER = { cuenta: secCuenta, apariencia: secApariencia, contenido: secContenido, privacidad: secPrivacidad, notificaciones: secNotificaciones, llamadas: secLlamadas, ia: secIA, nube: secNube, integraciones: secIntegraciones, accesibilidad: secAccesibilidad, datos: secDatos, atajos: showShortcutsInline, avanzado: secAvanzado };
+const RENDER = { cuenta: secCuenta, apariencia: secApariencia, contenido: secContenido, privacidad: secPrivacidad, notificaciones: secNotificaciones, llamadas: secLlamadas, ia: secIA, nube: secNube, integraciones: secIntegraciones, accesibilidad: secAccesibilidad, datos: secDatos, atajos: showShortcutsInline, avanzado: secAvanzado, videos: secVideos, admin: secAdmin };
 
 export function render(el, ctx) {
   let section = RENDER[ctx.params.section] ? ctx.params.section : (state.user ? 'cuenta' : 'apariencia');
+  if (section === 'admin' && !showAdminSection()) section = 'cuenta';
   el.innerHTML = String(html`<div class="view-header"><h1>Ajustes</h1></div>
-    <div class="settings-layout"><nav class="settings-nav" aria-label="Secciones de ajustes">${SECTIONS.map((s) => html`<a href="#/ajustes/${s.id}" class="${s.id === section ? 'active' : ''}" data-sec="${s.id}">${icon(s.icon, { size: 18 })} ${s.label}</a>`)}</nav><div class="settings-body" data-body></div></div>`);
+    <div class="settings-layout"><nav class="settings-nav" aria-label="Secciones de ajustes">${SECTIONS.filter((s) => s.id !== 'admin' || showAdminSection()).map((s) => html`<a href="#/ajustes/${s.id}" class="${s.id === section ? 'active' : ''}" data-sec="${s.id}">${icon(s.icon, { size: 18 })} ${s.label}</a>`)}</nav><div class="settings-body" data-body></div></div>`);
   const body = $('[data-body]', el);
 
   let camTest = null;
@@ -250,6 +270,7 @@ export function render(el, ctx) {
   };
 
   const afterPaint = async () => {
+    if (section === 'admin') { const host = $('[data-admin-host]', body); if (host) mountAdmin(host); }
     if (section === 'ia') {
       const { aiStatus, currentModel } = await import('../ai/gemini.js');
       const st = aiStatus();
@@ -281,7 +302,7 @@ export function render(el, ctx) {
     if (sg) {
       const path = sg.dataset.seg;
       let v = sg.dataset.value;
-      if (path === 'radiusScale') v = Number(v);
+      if (path === 'radiusScale' || path === 'videoSpeed') v = Number(v);
       set(path, v);
       if (path === 'dmPolicy' && state.user) api.updateProfile({ dmPolicy: v }).catch(toastError);
       paint();
@@ -441,5 +462,6 @@ export function render(el, ctx) {
   });
 
   paint();
-  return () => stopCamTest();
+  const offAdmin = bus.on('admin:status', () => { if (!showAdminSection()) $('[data-sec="admin"]', el)?.remove(); });
+  return () => { stopCamTest(); offAdmin(); };
 }
