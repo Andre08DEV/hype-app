@@ -12,7 +12,7 @@ const POST_BASE = `*,author:profiles!posts_author_fk(${PROFILE_COLS}),grp:groups
 const POST_SELECT = POST_BASE;
 
 // Errores de un proyecto que todavía tiene el esquema v1 (sin historias, reposts, etc.).
-const V2_SCHEMA_HINT = /stories|story_views|repost_of|quote_of|repost_count|pinned_post_id|p_quote_of|'media' column of 'messages'|messages\.media|dm-media/i;
+const V2_SCHEMA_HINT = /claim_admin|admin_set|admin_strike|app_admin|moderation|strikes|stories|story_views|repost_of|quote_of|repost_count|pinned_post_id|p_quote_of|'media' column of 'messages'|messages\.media|dm-media/i;
 const v2SchemaError = () => {
   const e = new Error('Esta función es nueva: vuelve a ejecutar supabase/schema.sql en tu proyecto de Supabase (es seguro, no borra datos).');
   e.code = 'SCHEMA_V2';
@@ -145,6 +145,7 @@ export class SupabaseBackend {
       ...this._profileLite(r), bio: r.bio || '', bannerUrl: r.banner_url || '', links: r.links || [], interests: r.interests || [],
       dmPolicy: r.dm_policy || 'everyone', onboarded: !!r.onboarded, createdAt: r.created_at, pinnedPostId: r.pinned_post_id || null,
       followers: r.followers_count || 0, following: r.following_count || 0, postsCount: r.posts_count || 0, hypeReceived: r.hype_received || 0,
+      isAdmin: !!r.is_admin, banned: !!r.banned, strikes: r.strikes || 0,
     };
   }
 
@@ -1010,6 +1011,64 @@ export class SupabaseBackend {
     if (!this.uid) return;
     await this.sb.from('conversation_members').update({ last_read_at: new Date().toISOString() }).eq('conversation_id', conversationId).eq('user_id', this.uid);
     this._emitUnread();
+  }
+
+  // ---------------- moderación (admin) ----------------
+  async adminStatus() {
+    const { data, error } = await this.sb.from('app_admin').select('claimed_by').eq('id', 1).maybeSingle();
+    if (error) { if (this._isSchemaError(error)) return { claimed: false, isAdmin: false, needsSchema: true }; throw this._err(error); }
+    return { claimed: !!data?.claimed_by, isAdmin: !!this.uid && data?.claimed_by === this.uid };
+  }
+
+  async claimAdmin(code) {
+    this._requireUser();
+    await this._q(this.sb.rpc('claim_admin', { p_code: String(code || '').trim() }));
+    this.profile = await this._loadMyProfile();
+    bus.emit('profile:update', this.profile);
+    return this.profile;
+  }
+
+  async getModeration() {
+    const { data, error } = await this.sb.from('moderation').select('banned_words').eq('id', 1).maybeSingle();
+    if (error) return { bannedWords: [] };
+    return { bannedWords: data?.banned_words || [] };
+  }
+
+  async adminSetBannedWords(words) {
+    await this._q(this.sb.rpc('admin_set_banned_words', { p_words: words || [] }));
+    return this.getModeration();
+  }
+
+  async adminDeletePost(id) {
+    const { data, error } = await this.sb.from('posts').delete().eq('id', id).select('id');
+    if (error) throw this._err(error);
+    if (!data?.length) throw new Error('No se pudo borrar (¿ejecutaste el último schema.sql?)');
+    bus.emit('post:delete', { id });
+  }
+
+  async adminStrike(userId, reason = '') {
+    return this._q(this.sb.rpc('admin_strike', { p_user: userId, p_reason: reason }));
+  }
+
+  async adminSetBan(userId, banned) {
+    await this._q(this.sb.rpc('admin_set_ban', { p_user: userId, p_banned: !!banned }));
+  }
+
+  async adminUsers(q = '') {
+    let query = this.sb.from('profiles').select('*').order('strikes', { ascending: false }).order('created_at', { ascending: false }).limit(60);
+    const t = clean(q);
+    if (t) query = query.or(`username.ilike.%${t}%,display_name.ilike.%${t}%`);
+    return (await this._q(query)).map((r) => this._profile(r));
+  }
+
+  async adminStats() {
+    const count = async (table, f = (x) => x) => { const { count: c } = await f(this.sb.from(table).select('id', { count: 'exact', head: true })); return c || 0; };
+    const [users, posts, videos, banned, strikes] = await Promise.all([
+      count('profiles'), count('posts', (q) => q.not('kind', 'in', '(short,repost)')),
+      count('posts', (q) => q.filter('media', 'cs', JSON.stringify([{ type: 'video' }]))),
+      count('profiles', (q) => q.eq('banned', true)), count('strikes'),
+    ]);
+    return { users, posts, videos, banned, strikes };
   }
 
   // ---------------- reposts ----------------

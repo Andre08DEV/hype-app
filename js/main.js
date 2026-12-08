@@ -17,6 +17,7 @@ const NAV = [
   { path: '/', label: 'Inicio', icon: 'home', name: 'feed' },
   { path: '/explore', label: 'Explorar', icon: 'compass', name: 'explore' },
   { path: '/shorts', label: 'Shorts', icon: 'film', name: 'shorts' },
+  { path: '/videos', label: 'Vídeos', icon: 'video', name: 'videos' },
   { path: '/juegos', label: 'Juegos', icon: 'gamepad', name: 'games' },
   { path: '/grupos', label: 'Grupos', icon: 'users', name: 'groups' },
   { path: '/proyectos', label: 'Proyectos', icon: 'rocket', name: 'projects' },
@@ -229,6 +230,7 @@ function registerRoutes() {
   route('/', () => import('./views/feed.js'), { name: 'feed', keepAlive: true });
   route('/explore', () => import('./views/explore.js'), { name: 'explore' });
   route('/shorts', () => import('./views/shorts.js'), { name: 'shorts', className: 'view-shorts' });
+  route('/videos', () => import('./views/videos.js'), { name: 'videos' });
   route('/juegos', () => import('./views/games.js'), { name: 'games' });
   route('/juegos/:id', () => import('./views/games.js'), { name: 'game' });
   route('/grupos', () => import('./views/groups.js'), { name: 'groups' });
@@ -275,6 +277,7 @@ async function boot() {
   }
   startRouter(document.getElementById('outlet'));
   refreshUnread();
+  import('./views/admin-panel.js').then((m) => { m.refreshAdminStatus(); m.loadModeration(); bus.on('user', () => m.refreshAdminStatus()); });
 
   // Eventos globales
   bus.on('route', (ctx) => { closeAllModals(); requestAnimationFrame(() => markActiveNav(ctx)); });

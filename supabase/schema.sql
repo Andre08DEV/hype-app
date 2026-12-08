@@ -1299,6 +1299,146 @@ create policy "hype dm insert" on storage.objects for insert to authenticated
   with check (bucket_id = 'dm-media' and public.is_conversation_member(((storage.foldername(name))[1])::uuid));
 
 -- ---------------------------------------------------------------------
+-- 7b. MODERACIÓN: admin único, strikes, baneos y filtro global
+-- El primer usuario que introduce el código en Ajustes → Admin se vuelve
+-- admin y el puesto se cierra para siempre (solo puede haber uno).
+-- ---------------------------------------------------------------------
+
+alter table public.profiles add column if not exists is_admin boolean not null default false;
+alter table public.profiles add column if not exists banned boolean not null default false;
+alter table public.profiles add column if not exists strikes integer not null default 0;
+
+create table if not exists public.app_admin (
+  id integer primary key default 1 check (id = 1),
+  claimed_by uuid references public.profiles (id) on delete set null,
+  claimed_at timestamptz
+);
+insert into public.app_admin (id) values (1) on conflict (id) do nothing;
+
+create table if not exists public.moderation (
+  id integer primary key default 1 check (id = 1),
+  banned_words text[] not null default '{}',
+  updated_at timestamptz not null default now()
+);
+insert into public.moderation (id) values (1) on conflict (id) do nothing;
+
+create table if not exists public.strikes (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  admin_id uuid references public.profiles (id) on delete set null,
+  reason text not null default '',
+  created_at timestamptz not null default now()
+);
+create index if not exists strikes_user_idx on public.strikes (user_id, created_at desc);
+
+create or replace function public.is_admin()
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce((select is_admin from public.profiles where id = auth.uid()), false)
+$$;
+
+create or replace function public.is_user_banned(p_user uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce((select banned from public.profiles where id = p_user), false)
+$$;
+
+create or replace function public.claim_admin(p_code text)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare v_uid uuid := auth.uid();
+begin
+  if v_uid is null then raise exception 'Inicia sesión primero'; end if;
+  perform 1 from public.app_admin where id = 1 for update;
+  if exists (select 1 from public.app_admin where id = 1 and claimed_by is not null) then
+    raise exception 'El puesto de admin ya está ocupado';
+  end if;
+  if coalesce(p_code, '') <> '2112' then
+    perform pg_sleep(1); -- frena los intentos a lo bruto
+    raise exception 'Código incorrecto';
+  end if;
+  update public.app_admin set claimed_by = v_uid, claimed_at = now() where id = 1;
+  update public.profiles set is_admin = true where id = v_uid;
+  return true;
+end $$;
+
+create or replace function public.admin_strike(p_user uuid, p_reason text default '')
+returns json language plpgsql security definer set search_path = public as $$
+declare v_count integer; v_banned boolean;
+begin
+  if not public.is_admin() then raise exception 'Solo un admin puede hacer esto'; end if;
+  if p_user = auth.uid() then raise exception 'No puedes darte un strike a ti'; end if;
+  insert into public.strikes (user_id, admin_id, reason) values (p_user, auth.uid(), left(coalesce(p_reason, ''), 300));
+  update public.profiles set strikes = strikes + 1, banned = banned or strikes + 1 >= 3 where id = p_user
+    returning strikes, banned into v_count, v_banned;
+  insert into public.notifications (user_id, actor_id, type, body)
+    values (p_user, auth.uid(), 'system', '⚠️ Has recibido un strike (' || v_count || '/3)' || case when coalesce(p_reason, '') <> '' then ': ' || left(p_reason, 200) else '' end || case when v_banned then '. Tu cuenta está suspendida.' else '' end);
+  return json_build_object('strikes', v_count, 'banned', v_banned);
+end $$;
+
+create or replace function public.admin_set_ban(p_user uuid, p_banned boolean)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'Solo un admin puede hacer esto'; end if;
+  if p_user = auth.uid() then raise exception 'No puedes banearte a ti'; end if;
+  update public.profiles set banned = p_banned, strikes = case when p_banned then strikes else 0 end where id = p_user;
+  if not p_banned then delete from public.strikes where user_id = p_user; end if;
+end $$;
+
+create or replace function public.admin_set_banned_words(p_words text[])
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'Solo un admin puede hacer esto'; end if;
+  update public.moderation set banned_words = (select coalesce(array_agg(distinct lower(trim(w))), '{}') from unnest(p_words) w where trim(w) <> ''), updated_at = now() where id = 1;
+end $$;
+
+-- Filtro global: posts con palabras prohibidas se rechazan
+create or replace function public.tg_posts_banned_words()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare v_word text;
+begin
+  select w into v_word from public.moderation m, unnest(m.banned_words) w
+    where m.id = 1 and position(w in lower(coalesce(new.body, ''))) > 0 limit 1;
+  if v_word is not null then raise exception 'Tu post contiene una palabra prohibida por la moderación'; end if;
+  return new;
+end $$;
+drop trigger if exists posts_banned_words on public.posts;
+create trigger posts_banned_words before insert or update of body on public.posts for each row execute function public.tg_posts_banned_words();
+
+alter table public.app_admin enable row level security;
+alter table public.moderation enable row level security;
+alter table public.strikes enable row level security;
+drop policy if exists app_admin_select on public.app_admin;
+create policy app_admin_select on public.app_admin for select using (true);
+drop policy if exists moderation_select on public.moderation;
+create policy moderation_select on public.moderation for select using (true);
+drop policy if exists strikes_select on public.strikes;
+create policy strikes_select on public.strikes for select to authenticated using (user_id = auth.uid() or public.is_admin());
+
+-- El admin puede borrar cualquier post (vídeos y shorts incluidos)
+drop policy if exists posts_admin_delete on public.posts;
+create policy posts_admin_delete on public.posts for delete to authenticated using (public.is_admin());
+drop policy if exists comments_admin_delete on public.comments;
+create policy comments_admin_delete on public.comments for delete to authenticated using (public.is_admin());
+drop policy if exists stories_admin_delete on public.stories;
+create policy stories_admin_delete on public.stories for delete to authenticated using (public.is_admin());
+
+-- Las cuentas baneadas no publican, no comentan ni escriben, y sus posts se ocultan
+drop policy if exists posts_not_banned on public.posts;
+create policy posts_not_banned on public.posts as restrictive for insert to authenticated with check (not public.is_user_banned(auth.uid()));
+drop policy if exists comments_not_banned on public.comments;
+create policy comments_not_banned on public.comments as restrictive for insert to authenticated with check (not public.is_user_banned(auth.uid()));
+drop policy if exists messages_not_banned on public.messages;
+create policy messages_not_banned on public.messages as restrictive for insert to authenticated with check (not public.is_user_banned(auth.uid()));
+drop policy if exists stories_not_banned on public.stories;
+create policy stories_not_banned on public.stories as restrictive for insert to authenticated with check (not public.is_user_banned(auth.uid()));
+drop policy if exists posts_hide_banned on public.posts;
+create policy posts_hide_banned on public.posts as restrictive for select
+  using (not public.is_user_banned(author_id) or author_id = auth.uid() or public.is_admin());
+
+grant select on public.app_admin, public.moderation to anon, authenticated;
+grant select on public.strikes to authenticated;
+revoke all on function public.claim_admin(text) from public, anon;
+grant execute on function public.claim_admin(text), public.admin_strike(uuid, text), public.admin_set_ban(uuid, boolean), public.admin_set_banned_words(text[]), public.is_admin(), public.is_user_banned(uuid) to authenticated;
+
+-- ---------------------------------------------------------------------
 -- 8. REALTIME (posts nuevos, contadores en vivo, notificaciones y mensajes)
 -- ---------------------------------------------------------------------
 

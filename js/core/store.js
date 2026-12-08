@@ -3,6 +3,9 @@
 const SETTINGS_KEY = 'hype:settings';
 
 export const ACCENTS = {
+  neutro: { name: 'Neutro', colors: ['#71717a', '#52525b'] },
+  pizarra: { name: 'Pizarra', colors: ['#64748b', '#475569'] },
+  arena: { name: 'Arena', colors: ['#a8a29e', '#78716c'] },
   hype: { name: 'Hype', colors: ['#8b5cf6', '#ec4899'] },
   azul: { name: 'Azul', colors: ['#3b82f6', '#06b6d4'] },
   fuego: { name: 'Fuego', colors: ['#f97316', '#ef4444'] },
@@ -22,9 +25,14 @@ export const AI_MODELS = [
 
 export const DEFAULT_SETTINGS = {
   theme: 'dark',              // dark | light | amoled | system
-  accent: 'hype',             // clave de ACCENTS o 'custom'
+  videoSpeed: 1,               // velocidad por defecto de los vídeos
+  resumeVideos: true,          // seguir por donde ibas en vídeos largos
+  loopShortVideos: true,       // repetir clips de menos de 1 min
+  showStories: true,           // barra de historias en el inicio
+  hideOtherCounts: false,      // modo zen: ocultar números de hype de los demás
+  accent: 'neutro',            // clave de ACCENTS o 'custom'
   customAccent: ['#8b5cf6', '#ec4899'],
-  accentColors: ['#8b5cf6', '#ec4899'],
+  accentColors: ['#71717a', '#52525b'],
   fontScale: 1,
   radiusScale: 1,
   density: 'comfortable',     // comfortable | compact
@@ -83,7 +91,14 @@ function deepMerge(base, patch) {
 
 function loadSettings() {
   try {
-    return deepMerge(DEFAULT_SETTINGS, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'));
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+    // Paleta neutra por defecto: quien tenía el morado de serie pasa a «Neutro» (se puede volver en Ajustes).
+    if (saved.paletteV !== 3) {
+      if (!saved.accent || saved.accent === 'hype') { saved.accent = 'neutro'; delete saved.accentColors; }
+      saved.paletteV = 3;
+      try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(saved)); } catch { /* sin almacenamiento */ }
+    }
+    return deepMerge(DEFAULT_SETTINGS, saved);
   } catch {
     return structuredClone(DEFAULT_SETTINGS);
   }
@@ -110,6 +125,8 @@ export const state = {
   settings: loadSettings(),
   unread: { notifications: 0, messages: 0 },
   route: null,
+  moderation: { bannedWords: [] },
+  adminClaimed: false,
 };
 
 export function setUser(user) {
@@ -125,7 +142,7 @@ export function setUnread(patch) {
 export function updateSettings(patch) {
   const next = deepMerge(state.settings, patch);
   if (patch.accent || patch.customAccent) {
-    next.accentColors = next.accent === 'custom' ? next.customAccent : (ACCENTS[next.accent]?.colors || ACCENTS.hype.colors);
+    next.accentColors = next.accent === 'custom' ? next.customAccent : (ACCENTS[next.accent]?.colors || ACCENTS.neutro.colors);
   }
   state.settings = next;
   try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); } catch { /* cuota llena */ }
@@ -154,7 +171,7 @@ export function applySettings() {
   const s = state.settings;
   const root = document.documentElement;
   root.dataset.theme = resolvedTheme();
-  const [a1, a2] = s.accent === 'custom' ? s.customAccent : (ACCENTS[s.accent]?.colors || ACCENTS.hype.colors);
+  const [a1, a2] = s.accent === 'custom' ? s.customAccent : (ACCENTS[s.accent]?.colors || ACCENTS.neutro.colors);
   root.style.setProperty('--accent', a1);
   root.style.setProperty('--accent-2', a2);
   root.style.setProperty('--font-scale', String(s.fontScale || 1));
@@ -163,7 +180,7 @@ export function applySettings() {
   if (s.reduceMotion) root.dataset.reduceMotion = ''; else delete root.dataset.reduceMotion;
   if (s.highContrast) root.dataset.contrast = 'high'; else delete root.dataset.contrast;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = getComputedStyle(root).getPropertyValue('--bg').trim() || '#07080d';
+  if (meta) meta.content = getComputedStyle(root).getPropertyValue('--bg').trim() || '#0c0c0d';
 }
 
 /** Filtro de contenido según ajustes: palabras/usuarios silenciados, tipos ocultos. */
@@ -172,6 +189,9 @@ export function isFilteredOut(post) {
   if (!post) return true;
   if (s.hiddenPosts.includes(post.id)) return true;
   if (post.author && s.mutedUsers.includes(post.author.username)) return true;
+  if (post.author?.banned && !state.user?.isAdmin) return true;
+  const banned = state.moderation?.bannedWords || [];
+  if (banned.length && banned.some((w) => w && String(post.body || '').toLowerCase().includes(w))) return true;
   // Un repost se filtra por quien lo comparte y por el post original.
   if (post.kind === 'repost') return post.original ? isFilteredOut(post.original) : false;
   if (s.mutedWords.length) {

@@ -22,7 +22,7 @@ export function mountStoriesBar(host) {
     const me = state.user;
     const mine = groups.find((g) => g.isMe);
     const others = groups.filter((g) => !g.isMe);
-    if (!me && !others.length) { host.innerHTML = ''; return; }
+    if (!state.settings.showStories || (!me && !others.length)) { host.innerHTML = ''; return; }
     host.innerHTML = String(html`<div class="stories-bar no-scrollbar" role="list" aria-label="Historias">
       ${me ? html`<div class="story-item" role="listitem">
         <button type="button" class="story-ring ${mine ? 'mine' : 'add'}" data-story-me aria-label="${mine ? 'Ver tu historia' : 'Crear historia'}">${avatar(me, 'lg')}</button>

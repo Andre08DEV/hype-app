@@ -13,7 +13,7 @@ export const FILTERS = [
 const FILTER_IDS = new Set(FILTERS.map((f) => f.id));
 export const filterClass = (f) => (f && f !== 'none' && FILTER_IDS.has(f) ? `f-${f}` : '');
 
-export const LIMITS = { images: 4, videoLocalMB: 250, videoCloudMB: 50, gifMB: 15 };
+export const LIMITS = { images: 4, videoLocalMB: 1024, videoCloudMB: Number(window.HYPE_CONFIG?.maxVideoMB) || 50, gifMB: 15 };
 
 function loadImage(blob) {
   return new Promise((resolve, reject) => {
@@ -109,7 +109,7 @@ export function renderMedia(post, { autoplay = true } = {}) {
     if (m.type === 'video') {
       const ar = m.width && m.height ? `${m.width} / ${m.height}` : '16 / 9';
       return html`<div class="media-item video" style="--ar:${ar}">
-        <video ${srcAttr(m.url)} ${srcAttr(m.poster, 'poster')} class="${f}" controls playsinline preload="metadata" ${s.muteVideos ? 'muted' : ''} ${autoplay && s.autoplayVideos && !s.dataSaver ? 'data-autoplay' : ''} loop aria-label="${m.alt || 'Vídeo'}"></video>
+        <video ${srcAttr(m.url)} ${srcAttr(m.poster, 'poster')} class="${f}" controls playsinline preload="metadata" ${s.muteVideos ? 'muted' : ''} ${autoplay && s.autoplayVideos && !s.dataSaver ? 'data-autoplay' : ''} ${s.loopShortVideos && (m.duration || 0) < 60 ? 'loop' : ''} data-vkey="${post.id}:${i}" aria-label="${m.alt || 'Vídeo'}"></video>
         ${isHD(m) ? html`<span class="media-tag hd right" style="top:8px;bottom:auto">HD</span>` : ''}
         ${m.duration ? html`<span class="media-tag" style="top:8px;bottom:auto">${formatDuration(m.duration)}</span>` : ''}
       </div>`;
@@ -122,6 +122,37 @@ export function renderMedia(post, { autoplay = true } = {}) {
   });
   return html`<div class="media-grid n${media.length}">${items}${blur ? html`<div class="sensitive-cover" data-action="reveal-sensitive" role="button" tabindex="0">${icon('eyeOff', { size: 26 })}<span>Contenido sensible</span><span class="btn btn-white btn-sm">Ver</span></div>` : ''}</div>`;
 }
+
+// ---- Velocidad por defecto y "seguir por donde ibas" ----
+const POS_KEY = 'hype:vpos';
+const readPos = () => { try { return JSON.parse(localStorage.getItem(POS_KEY) || '{}'); } catch { return {}; } };
+let lastSave = 0;
+document.addEventListener('loadedmetadata', (e) => {
+  const v = e.target;
+  if (!(v instanceof HTMLVideoElement) || !v.dataset.vkey) return;
+  v.playbackRate = Number(state.settings.videoSpeed) || 1;
+  if (state.settings.resumeVideos && v.duration > 60) {
+    const t = readPos()[v.dataset.vkey];
+    if (t > 5 && t < v.duration - 5) v.currentTime = t;
+  }
+}, true);
+document.addEventListener('timeupdate', (e) => {
+  const v = e.target;
+  if (!(v instanceof HTMLVideoElement) || !v.dataset.vkey || !(v.duration > 60) || !state.settings.resumeVideos) return;
+  if (Date.now() - lastSave < 4000) return;
+  lastSave = Date.now();
+  const all = readPos();
+  all[v.dataset.vkey] = Math.floor(v.currentTime);
+  const keys = Object.keys(all);
+  if (keys.length > 200) delete all[keys[0]];
+  try { localStorage.setItem(POS_KEY, JSON.stringify(all)); } catch { /* lleno */ }
+}, true);
+document.addEventListener('ended', (e) => {
+  const v = e.target;
+  if (!(v instanceof HTMLVideoElement) || !v.dataset.vkey) return;
+  const all = readPos(); delete all[v.dataset.vkey];
+  try { localStorage.setItem(POS_KEY, JSON.stringify(all)); } catch { /* lleno */ }
+}, true);
 
 // ---- Autoplay de vídeos visibles (feed) ----
 let videoObserver = null;

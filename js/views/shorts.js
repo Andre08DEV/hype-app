@@ -33,6 +33,7 @@ function renderShort(p, idx) {
       <button type="button" data-short-comments aria-label="Comentarios"><span class="ico">${icon('message', { size: 24 })}</span><span class="n">${formatCount(p.commentCount)}</span></button>
       <button type="button" data-short-save class="${p.bookmarked ? 'saved' : ''}" aria-label="Guardar"><span class="ico">${icon('bookmark', { size: 24 })}</span><span>Guardar</span></button>
       <button type="button" data-short-share aria-label="Compartir"><span class="ico">${icon('share', { size: 24 })}</span><span>Compartir</span></button>
+      ${state.user?.isAdmin && p.authorId !== state.user.id ? html`<button type="button" data-short-admin aria-label="Eliminar (admin)"><span class="ico">${icon('trash', { size: 24 })}</span><span>Admin</span></button>` : ''}
     </div>
     ${blur ? html`<div class="sensitive-cover" data-unblur>${icon('eyeOff', { size: 28 })}<span>Contenido sensible</span><span class="btn btn-white btn-sm">Ver</span></div>` : ''}
     <div class="short-progress"><i></i></div>
@@ -140,6 +141,7 @@ export async function render(el, ctx) {
     if (t.closest('[data-short-comments]')) { if (post) openCommentsSheet(post); return; }
     if (t.closest('[data-short-save]')) { if (post) openFolderPicker(post); return; }
     if (t.closest('[data-short-share]')) { if (post) sharePost(post); return; }
+    if (t.closest('[data-short-admin]')) { if (post) (await import('./admin-panel.js')).adminDeletePost(post); return; }
     if (t.closest('[data-unblur]')) { t.closest('[data-unblur]').remove(); section.querySelector('video').style.filter = ''; return; }
     if (t.closest('[data-caption]')) { t.closest('[data-caption]').classList.toggle('open'); return; }
     if (t.closest('[data-play-inline]')) { playInline(section); return; }

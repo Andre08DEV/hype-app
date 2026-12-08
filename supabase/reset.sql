@@ -12,6 +12,9 @@
 drop trigger if exists on_auth_user_created on auth.users;
 
 drop table if exists
+  public.strikes,
+  public.moderation,
+  public.app_admin,
   public.story_views,
   public.stories,
   public.calls,
@@ -45,6 +48,13 @@ cascade;
 
 drop function if exists
   public.handle_new_user(),
+  public.claim_admin(text),
+  public.admin_strike(uuid, text),
+  public.admin_set_ban(uuid, boolean),
+  public.admin_set_banned_words(text[]),
+  public.tg_posts_banned_words(),
+  public.is_admin(),
+  public.is_user_banned(uuid),
   public.create_profile_for(uuid, text, jsonb),
   public.ensure_profile(),
   public.delete_my_account(),
