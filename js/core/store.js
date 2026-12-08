@@ -55,7 +55,7 @@ export const DEFAULT_SETTINGS = {
   dmPolicy: 'everyone',
   requireAltText: false,
 
-  notify: { hype: true, comment: true, follow: true, mention: true, repost: true, group: true, project: true, message: true, browser: false, sound: false },
+  notify: { hype: true, comment: true, follow: true, mention: true, repost: true, following: true, group: true, project: true, message: true, browser: false, sound: false },
 
   ai: {
     enabled: true,

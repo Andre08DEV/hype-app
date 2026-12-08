@@ -202,7 +202,7 @@ function onNotification(n) {
   const d = describeNotification(n);
   const prefs = state.settings.notify || {};
   const t = String(n.type || '');
-  const kind = t.startsWith('project') ? 'project' : t.startsWith('group') ? 'group' : t === 'quote' ? 'repost' : t;
+  const kind = t.startsWith('project') ? 'project' : t.startsWith('group') ? 'group' : t === 'quote' ? 'repost' : t.startsWith('new_') ? 'following' : t;
   if (prefs[kind] === false) return;
   if (document.hidden && prefs.browser && 'Notification' in window && Notification.permission === 'granted') {
     try { new Notification('Hype', { body: `${d.emoji} ${d.text}`, icon: 'assets/icon.svg', tag: n.id }); } catch { /* ignore */ }

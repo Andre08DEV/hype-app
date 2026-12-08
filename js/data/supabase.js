@@ -246,7 +246,7 @@ export class SupabaseBackend {
     return {
       id: r.id, type: r.type, actorId: r.actor_id, actor: r.actor ? this._profileLite(r.actor) : null, body: r.body || '', readAt: r.read_at, createdAt: r.created_at,
       postId: r.post_id, projectId: r.project_id, groupId: r.group_id,
-      post: r.post ? { id: r.post.id, kind: r.post.kind, excerpt: excerpt(r.post.body, 120) } : null,
+      post: r.post ? { id: r.post.id, kind: r.post.kind, excerpt: excerpt(r.post.body, 120), video: (r.post.media || []).some((m) => m.type === 'video') } : null,
       project: r.project ? { id: r.project.id, name: r.project.name } : null,
       group: r.grp ? { id: r.grp.id, slug: r.grp.slug, name: r.grp.name } : null,
     };
@@ -894,7 +894,7 @@ export class SupabaseBackend {
 
   // ---------------- notificaciones ----------------
   _notifSelect() {
-    return `*,actor:profiles!notifications_actor_fk(${PROFILE_COLS}),post:posts(id,kind,body),project:projects(id,name),grp:groups(id,slug,name)`;
+    return `*,actor:profiles!notifications_actor_fk(${PROFILE_COLS}),post:posts(id,kind,body,media),project:projects(id,name),grp:groups(id,slug,name)`;
   }
 
   async listNotifications({ offset = 0, limit = 30, type = 'all' } = {}) {
@@ -902,9 +902,10 @@ export class SupabaseBackend {
     let q = this.sb.from('notifications').select(this._notifSelect()).eq('user_id', uid).order('created_at', { ascending: false }).range(offset, offset + limit);
     if (type === 'mentions') q = q.in('type', ['mention', 'comment', 'project_comment']);
     if (type === 'hype') q = q.in('type', ['hype', 'project_hype']);
+    if (type === 'following') q = q.in('type', ['new_post', 'new_story']);
     const rows = await this._q(q);
     const prefs = state.settings.notify || {};
-    const kindOf = (t) => (t.startsWith('project') ? 'project' : t.startsWith('group') ? 'group' : t === 'quote' ? 'repost' : t);
+    const kindOf = (t) => (t.startsWith('project') ? 'project' : t.startsWith('group') ? 'group' : t === 'quote' ? 'repost' : t.startsWith('new_') ? 'following' : t);
     const items = rows.slice(0, limit).map((r) => this._notification(r)).filter((n) => prefs[kindOf(n.type)] !== false);
     return { items, hasMore: rows.length > limit };
   }

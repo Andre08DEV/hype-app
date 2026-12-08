@@ -233,10 +233,10 @@ create table if not exists public.notifications (
   created_at timestamptz not null default now(),
   constraint notifications_user_fk foreign key (user_id) references public.profiles (id) on delete cascade,
   constraint notifications_actor_fk foreign key (actor_id) references public.profiles (id) on delete cascade,
-  constraint notifications_type check (type in ('hype', 'comment', 'follow', 'mention', 'project_hype', 'project_comment', 'group_request', 'group_joined', 'system', 'repost', 'quote'))
+  constraint notifications_type check (type in ('hype', 'comment', 'follow', 'mention', 'project_hype', 'project_comment', 'group_request', 'group_joined', 'system', 'repost', 'quote', 'new_post', 'new_story'))
 );
 alter table public.notifications drop constraint if exists notifications_type;
-alter table public.notifications add constraint notifications_type check (type in ('hype', 'comment', 'follow', 'mention', 'project_hype', 'project_comment', 'group_request', 'group_joined', 'system', 'repost', 'quote'));
+alter table public.notifications add constraint notifications_type check (type in ('hype', 'comment', 'follow', 'mention', 'project_hype', 'project_comment', 'group_request', 'group_joined', 'system', 'repost', 'quote', 'new_post', 'new_story'));
 create index if not exists notifications_user_idx on public.notifications (user_id, created_at desc);
 
 create table if not exists public.game_scores (
@@ -1437,6 +1437,34 @@ grant select on public.app_admin, public.moderation to anon, authenticated;
 grant select on public.strikes to authenticated;
 revoke all on function public.claim_admin(text) from public, anon;
 grant execute on function public.claim_admin(text), public.admin_strike(uuid, text), public.admin_set_ban(uuid, boolean), public.admin_set_banned_words(text[]), public.is_admin(), public.is_user_banned(uuid) to authenticated;
+
+-- Avisos a seguidores: post, vídeo, short o historia nueva de alguien que sigues
+create or replace function public.tg_notify_followers_post()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if new.thread_index = 0 and new.kind in ('post', 'short') and new.visibility = 'public' and new.group_id is null then
+    insert into public.notifications (user_id, actor_id, type, post_id, body)
+    select f.follower_id, new.author_id, 'new_post', new.id, left(coalesce(new.body, ''), 140)
+    from public.follows f where f.following_id = new.author_id and f.follower_id <> new.author_id limit 1000;
+  end if;
+  return new;
+end $$;
+drop trigger if exists posts_notify_followers on public.posts;
+create trigger posts_notify_followers after insert on public.posts for each row execute function public.tg_notify_followers_post();
+
+create or replace function public.tg_notify_followers_story()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  -- una sola vez cada 6 h por autor para no saturar
+  if not exists (select 1 from public.stories s where s.author_id = new.author_id and s.id <> new.id and s.created_at > now() - interval '6 hours') then
+    insert into public.notifications (user_id, actor_id, type, body)
+    select f.follower_id, new.author_id, 'new_story', left(coalesce(new.caption, ''), 140)
+    from public.follows f where f.following_id = new.author_id and f.follower_id <> new.author_id limit 1000;
+  end if;
+  return new;
+end $$;
+drop trigger if exists stories_notify_followers on public.stories;
+create trigger stories_notify_followers after insert on public.stories for each row execute function public.tg_notify_followers_story();
 
 -- ---------------------------------------------------------------------
 -- 8. REALTIME (posts nuevos, contadores en vivo, notificaciones y mensajes)

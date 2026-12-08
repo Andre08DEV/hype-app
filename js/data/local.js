@@ -275,7 +275,7 @@ export class LocalBackend {
 
   _notify(n) {
     const prefs = state.settings.notify || {};
-    const kind = n.type.startsWith('project') ? 'project' : n.type.startsWith('group') ? 'group' : n.type === 'quote' ? 'repost' : n.type;
+    const kind = n.type.startsWith('project') ? 'project' : n.type.startsWith('group') ? 'group' : n.type === 'quote' ? 'repost' : n.type.startsWith('new_') ? 'following' : n.type;
     if (prefs[kind] === false) return;
     const item = { id: uuid(), readAt: null, createdAt: nowIso(), postId: null, projectId: null, groupId: null, body: '', ...n };
     this.db.notifications.unshift(item);
@@ -292,7 +292,7 @@ export class LocalBackend {
     return {
       ...n,
       actor: n.actorId ? this._profile(this.db.users[n.actorId]) : null,
-      post: post ? { id: post.id, kind: post.kind, excerpt: excerpt(post.body, 120) } : null,
+      post: post ? { id: post.id, kind: post.kind, excerpt: excerpt(post.body, 120), video: (post.media || []).some((m) => m.type === 'video') } : null,
       project: project ? { id: project.id, name: project.name } : null,
       group: group ? { id: group.id, slug: group.slug, name: group.name } : null,
     };
@@ -914,6 +914,7 @@ export class LocalBackend {
             this.db.posts.push(post);
             this._persist();
             bus.emit('post:new', this._post(post));
+            if (this.db.follows.some((f) => f.followerId === this.db.me && f.followingId === post.authorId)) this._notify({ type: 'new_post', actorId: post.authorId, postId: post.id, body: excerpt(post.body, 140) });
           }
         }
         tick();
@@ -1208,6 +1209,7 @@ export class LocalBackend {
     let list = this.db.notifications;
     if (type === 'mentions') list = list.filter((n) => n.type === 'mention' || n.type === 'comment');
     if (type === 'hype') list = list.filter((n) => n.type === 'hype' || n.type === 'project_hype');
+    if (type === 'following') list = list.filter((n) => n.type === 'new_post' || n.type === 'new_story');
     return { items: list.slice(offset, offset + limit).map((n) => this._notification(n)), hasMore: offset + limit < list.length };
   }
 
