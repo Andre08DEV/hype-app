@@ -632,7 +632,8 @@ export function openCreateMenu(anchor) {
     { header: 'Crear' },
     { label: 'Post o hilo', icon: 'edit', hint: 'N', onClick: () => openComposer() },
     { label: 'Encuesta', icon: 'poll', onClick: () => openComposer({ poll: true }) },
-    { label: 'Short (vídeo vertical)', icon: 'film', onClick: () => openShortComposer() },
+    { label: 'Estudio: grabar short con filtros', icon: 'video', onClick: () => import('./studio.js').then((m) => m.openStudio()) },
+    { label: 'Subir short (vídeo vertical)', icon: 'film', onClick: () => openShortComposer() },
     { label: 'Proyecto', icon: 'rocket', onClick: () => import('../views/projects.js').then((m) => m.openProjectForm()) },
     { label: 'Grupo', icon: 'users', onClick: () => import('../views/groups.js').then((m) => m.openGroupForm()) },
   ]);

@@ -53,6 +53,8 @@ drop function if exists
   public.admin_set_ban(uuid, boolean),
   public.admin_set_banned_words(text[]),
   public.tg_posts_banned_words(),
+  public.tg_notify_followers_post(),
+  public.tg_notify_followers_story(),
   public.is_admin(),
   public.is_user_banned(uuid),
   public.create_profile_for(uuid, text, jsonb),

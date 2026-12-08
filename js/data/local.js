@@ -200,7 +200,7 @@ export class LocalBackend {
       id: u.id, username: u.username, displayName: u.displayName || u.username, bio: u.bio || '', avatarUrl: u.avatarUrl || '',
       avatarEmoji: u.avatarEmoji || '', bannerUrl: u.bannerUrl || '', links: u.links || [], interests: u.interests || [],
       dmPolicy: u.dmPolicy || 'everyone', verified: !!u.verified, isBot: !!u.isBot, createdAt: u.createdAt,
-      pinnedPostId: u.pinnedPostId || null,
+      pinnedPostId: u.pinnedPostId || null, donateUrl: u.donateUrl || '',
       isAdmin: !!this.db.admin?.claimedBy && this.db.admin.claimedBy === u.id, banned: !!u.banned, strikes: u.strikes || 0,
     };
     if (full) {
@@ -275,7 +275,7 @@ export class LocalBackend {
 
   _notify(n) {
     const prefs = state.settings.notify || {};
-    const kind = n.type.startsWith('project') ? 'project' : n.type.startsWith('group') ? 'group' : n.type === 'quote' ? 'repost' : n.type;
+    const kind = n.type.startsWith('project') ? 'project' : n.type.startsWith('group') ? 'group' : n.type === 'quote' ? 'repost' : n.type.startsWith('new_') ? 'following' : n.type === 'unfollow' ? 'follow' : n.type;
     if (prefs[kind] === false) return;
     const item = { id: uuid(), readAt: null, createdAt: nowIso(), postId: null, projectId: null, groupId: null, body: '', ...n };
     this.db.notifications.unshift(item);
@@ -292,7 +292,7 @@ export class LocalBackend {
     return {
       ...n,
       actor: n.actorId ? this._profile(this.db.users[n.actorId]) : null,
-      post: post ? { id: post.id, kind: post.kind, excerpt: excerpt(post.body, 120) } : null,
+      post: post ? { id: post.id, kind: post.kind, excerpt: excerpt(post.body, 120), video: (post.media || []).some((m) => m.type === 'video') } : null,
       project: project ? { id: project.id, name: project.name } : null,
       group: group ? { id: group.id, slug: group.slug, name: group.name } : null,
     };
@@ -359,7 +359,7 @@ export class LocalBackend {
     }
     if (patch.avatarFile) { patch.avatarUrl = await this.uploadMedia(patch.avatarFile); }
     if (patch.bannerFile) { patch.bannerUrl = await this.uploadMedia(patch.bannerFile); }
-    const allowed = ['username', 'displayName', 'bio', 'avatarUrl', 'avatarEmoji', 'bannerUrl', 'links', 'interests', 'dmPolicy'];
+    const allowed = ['username', 'displayName', 'bio', 'avatarUrl', 'avatarEmoji', 'bannerUrl', 'links', 'interests', 'dmPolicy', 'donateUrl'];
     for (const k of allowed) if (patch[k] !== undefined) me[k] = patch[k];
     this._persist();
     const p = this.currentUser;
@@ -430,8 +430,9 @@ export class LocalBackend {
       if (u?.isBot && state.settings.simulateActivity && Math.random() < 0.6) {
         this._later(() => {
           if (!this.db.follows.some((f) => f.followerId === userId && f.followingId === me.id)) {
+            const again = this.db.notifications.some((n) => n.type === 'unfollow' && n.actorId === userId);
             this.db.follows.push({ followerId: userId, followingId: me.id, createdAt: nowIso() });
-            this._notify({ type: 'follow', actorId: userId });
+            this._notify({ type: 'follow', actorId: userId, body: again ? 'again' : '' });
           }
         }, 4000 + Math.random() * 6000);
       }
@@ -442,6 +443,15 @@ export class LocalBackend {
     const meId = this._requireMe().id;
     this.db.follows = this.db.follows.filter((f) => !(f.followerId === meId && f.followingId === userId));
     this._persist();
+    // Demo: a veces el usuario de ejemplo también te deja de seguir (y te llega el aviso)
+    const u = this.db.users[userId];
+    if (u?.isBot && state.settings.simulateActivity && Math.random() < 0.5 && this.db.follows.some((f) => f.followerId === userId && f.followingId === meId)) {
+      this._later(() => {
+        this.db.follows = this.db.follows.filter((f) => !(f.followerId === userId && f.followingId === meId));
+        this._persist();
+        this._notify({ type: 'unfollow', actorId: userId });
+      }, 5000 + Math.random() * 5000);
+    }
   }
 
   async listFollowers(userId) { return this.db.follows.filter((f) => f.followingId === userId).map((f) => this._profile(this.db.users[f.followerId], { full: true })).filter(Boolean); }
@@ -541,7 +551,7 @@ export class LocalBackend {
       let poster = typeof m.poster === 'string' ? m.poster : '';
       if (m.file) url = await this.uploadMedia(m.file, { onProgress: (p) => onProgress?.(m, p) });
       if (m.poster instanceof Blob) poster = await this.uploadMedia(m.poster);
-      out.push({ type: m.type, url, poster, alt: m.alt || '', filter: m.filter || 'none', width: m.width || 0, height: m.height || 0, duration: m.duration || 0 });
+      out.push({ type: m.type, url, poster, alt: m.alt || '', filter: m.filter || 'none', width: m.width || 0, height: m.height || 0, duration: m.duration || 0, ...(m.clipOf ? { clipOf: m.clipOf, clipStart: Number(m.clipStart) || 0, clipEnd: Number(m.clipEnd) || 0 } : {}) });
     }
     return out;
   }
@@ -914,6 +924,7 @@ export class LocalBackend {
             this.db.posts.push(post);
             this._persist();
             bus.emit('post:new', this._post(post));
+            if (this.db.follows.some((f) => f.followerId === this.db.me && f.followingId === post.authorId)) this._notify({ type: 'new_post', actorId: post.authorId, postId: post.id, body: excerpt(post.body, 140) });
           }
         }
         tick();
@@ -1208,6 +1219,7 @@ export class LocalBackend {
     let list = this.db.notifications;
     if (type === 'mentions') list = list.filter((n) => n.type === 'mention' || n.type === 'comment');
     if (type === 'hype') list = list.filter((n) => n.type === 'hype' || n.type === 'project_hype');
+    if (type === 'following') list = list.filter((n) => n.type === 'new_post' || n.type === 'new_story');
     return { items: list.slice(offset, offset + limit).map((n) => this._notification(n)), hasMore: offset + limit < list.length };
   }
 

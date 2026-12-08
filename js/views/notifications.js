@@ -26,7 +26,7 @@ export function render(el, ctx) {
   if (!state.user) { navigate('/bienvenida', { replace: true }); return; }
   let type = ctx.query.tipo || 'all';
   el.innerHTML = String(html`<div class="view-header"><h1>Notificaciones</h1><span class="spacer"></span><button class="btn btn-ghost btn-sm" data-read>${icon('check', { size: 16 })} Marcar todo como leído</button></div>
-    <div class="tabs">${[['all', 'Todas'], ['mentions', 'Menciones y comentarios'], ['hype', '🔥 Hype']].map(([k, l]) => html`<button class="tab ${k === type ? 'active' : ''}" data-type="${k}">${l}</button>`)}</div>
+    <div class="tabs">${[['all', 'Todas'], ['mentions', 'Menciones y comentarios'], ['hype', '🔥 Hype'], ['following', '📢 Seguidos']].map(([k, l]) => html`<button class="tab ${k === type ? 'active' : ''}" data-type="${k}">${l}</button>`)}</div>
     ${state.settings.notify?.browser && 'Notification' in window && Notification.permission === 'default' ? html`<div class="notice" style="margin:12px var(--pad)">${icon('bell')}<span style="flex:1">Activa los avisos del navegador para enterarte aunque Hype esté en segundo plano.</span><button class="btn btn-primary btn-sm" data-perm>Activar</button></div>` : ''}
     <div data-list></div>`);
   let list = null;
