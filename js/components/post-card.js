@@ -1,5 +1,5 @@
 // Tarjeta de post + acciones globales (delegación a nivel de documento).
-import { html, toElement, $$ } from '../core/dom.js';
+import { html, toElement, $$, raw } from '../core/dom.js';
 import { icon } from '../core/icons.js';
 import { state, bus, updateSettings } from '../core/store.js';
 import { renderMarkdown, stripMarkdown } from '../core/markdown.js';
@@ -99,6 +99,28 @@ const showCount = (post) => {
   return mine ? state.settings.showHypeCounts : !state.settings.hideOtherCounts;
 };
 
+/** Capítulos: en posts con vídeo, las marcas de tiempo (1:23, 01:02:03) saltan a ese punto. */
+function withChapters(safe, post) {
+  if (!post.media?.some((m) => m.type === 'video')) return safe;
+  let inCode = 0;
+  const out = String(safe).split(/(<[^>]+>)/).map((part) => {
+    if (part.startsWith('<')) { if (/^<(pre|code)\b/i.test(part)) inCode++; else if (/^<\/(pre|code)>/i.test(part)) inCode = Math.max(0, inCode - 1); return part; }
+    if (inCode) return part;
+    return part.replace(/(^|[\s(])((?:\d{1,2}:)?\d{1,2}:\d{2})(?=$|[\s),.:;!?])/g, (all, pre, ts) => {
+      const sec = ts.split(':').reduce((a, n) => a * 60 + Number(n), 0);
+      return `${pre}<button type="button" class="chapter-link" data-action="seek" data-t="${sec}">${ts}</button>`;
+    });
+  }).join('');
+  return raw(out);
+}
+
+async function supportAuthor(author) {
+  let prof = author;
+  try { prof = await api.getProfileById(author.id); } catch { /* sin perfil */ }
+  if (prof?.donateUrl) { window.open(prof.donateUrl, '_blank', 'noopener,noreferrer'); return; }
+  toast(`@${author.username} todavía no ha añadido un enlace de donaciones`);
+}
+
 function shouldClamp(body) {
   return body.length > CLAMP_CHARS || body.split('\n').length > CLAMP_LINES;
 }
@@ -134,7 +156,7 @@ export function renderPost(post, opts = {}) {
         ${isPart ? html`<span class="dim tiny">· ${post.threadIndex + 1}/${postCache.get(post.threadRootId)?.threadCount || '…'}</span>` : ''}
         <button type="button" class="icon-btn sm menu-btn" data-action="post-menu" aria-label="Opciones del post">${icon('more', { size: 18 })}</button>
       </div>
-      ${post.body ? html`<div class="post-body md ${clamp ? 'clamped' : ''}">${renderMarkdown(post.body)}</div>${clamp ? html`<button type="button" class="show-more" data-action="expand">Mostrar más</button>` : ''}` : ''}
+      ${post.body ? html`<div class="post-body md ${clamp ? 'clamped' : ''}">${withChapters(renderMarkdown(post.body), post)}</div>${clamp ? html`<button type="button" class="show-more" data-action="expand">Mostrar más</button>` : ''}` : ''}
       ${renderMedia(post)}
       ${post.poll ? renderPoll(post) : ''}
       ${post.kind === 'project' ? renderProjectEmbed(post.project) : ''}
@@ -384,6 +406,8 @@ function postMenu(post, anchor) {
     { label: 'Copiar enlace', icon: 'link', onClick: async () => { if (await copyText(postUrl(post.id))) toast('Enlace copiado', { type: 'success' }); } },
     ...((post.threadCount || 1) > 1 || post.threadRootId ? [{ label: 'Ver hilo completo', icon: 'thread', onClick: () => navigate(`/post/${post.threadRootId || post.id}`) }] : []),
     { label: post.bookmarked ? 'Mover a otra carpeta' : 'Guardar en carpeta…', icon: 'folder', onClick: () => openFolderPicker(post) },
+    ...(post.media?.some((m) => m.type === 'video' && !m.clipOf && (m.duration || 0) > 20) ? [{ label: 'Crear clip ✂️', icon: 'film', onClick: () => import('./clip-editor.js').then((m) => m.openClipEditor(post)) }] : []),
+    ...(!mine && post.author ? [{ label: `Apoyar a @${post.author.username} 💸`, icon: 'star', onClick: () => supportAuthor(post.author) }] : []),
     { divider: true },
   ];
   if (mine) {
@@ -537,6 +561,12 @@ export function initPostActions() {
         case 'comment': e.preventDefault(); navigate(`/post/${post.threadRootId && post.threadIndex > 0 ? post.threadRootId : post.id}?reply=1`); return;
         case 'share': e.preventDefault(); sharePost(post); return;
         case 'repost': e.preventDefault(); repostMenu(post, actionEl); return;
+        case 'seek': {
+          e.preventDefault();
+          const v = card.querySelector('video');
+          if (v) { v.currentTime = Number(actionEl.dataset.t) || 0; v.play().catch(() => {}); v.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+          return;
+        }
         case 'post-menu': e.preventDefault(); postMenu(post, actionEl); return;
         case 'ai': e.preventDefault(); aiOnPost(post, actionEl); return;
         case 'expand': e.preventDefault(); card.querySelector('.post-body')?.classList.remove('clamped'); actionEl.remove(); return;

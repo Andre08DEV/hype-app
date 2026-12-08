@@ -15,6 +15,16 @@ import { GAMES } from '../games/registry.js';
 import { gradientFor } from '../core/utils.js';
 import { computeAchievements, loadAchievementStats, badgeRow, achievementsGrid } from '../components/achievements.js';
 
+const DONATE_HOSTS = /(^|\.)(paypal\.me|paypal\.com|ko-fi\.com|buymeacoffee\.com|patreon\.com|buy\.stripe\.com|donate\.stripe\.com|mercadopago\.com(\.[a-z]{2})?|mpago\.la|liberapay\.com|github\.com|opencollective\.com|streamlabs\.com|kofi\.com)$/i;
+function cleanDonate(v) {
+  const t = String(v || '').trim();
+  if (!t) return '';
+  let url;
+  try { url = new URL(/^https?:\/\//i.test(t) ? t : `https://${t}`); } catch { throw new Error('El enlace de donaciones no es válido'); }
+  if (url.protocol !== 'https:' || !DONATE_HOSTS.test(url.hostname)) throw new Error('Usa un enlace de PayPal, Ko-fi, Buy Me a Coffee, Patreon, Stripe, Mercado Pago, Liberapay, GitHub Sponsors u Open Collective');
+  return url.href;
+}
+
 export function openEditProfile() {
   const u = state.user;
   if (!u) return;
@@ -32,6 +42,7 @@ export function openEditProfile() {
     </div>
     <div class="field"><label for="ep-bio">Bio <span class="dim">(Markdown)</span></label><textarea class="textarea" id="ep-bio" name="bio" maxlength="500" placeholder="Cuéntale al mundo quién eres">${u.bio}</textarea>
       <button type="button" class="btn btn-ghost btn-sm" data-ai-bio style="align-self:flex-start">${icon('sparkles', { size: 14 })} Escribir con Hype IA</button></div>
+    <div class="field"><label for="ep-donate">Enlace de donaciones 💸</label><input class="input" id="ep-donate" name="donate" maxlength="300" placeholder="https://paypal.me/tu_usuario · ko-fi.com · buymeacoffee.com · patreon.com…" value="${u.donateUrl || ''}"><span class="hint">Aparecerá un botón «Apoyar» en tu perfil y en tus posts. El dinero va directo a tu cuenta de esa plataforma; Hype no cobra nada.</span></div>
     <div class="field"><label>Enlaces</label><div class="col" data-links style="gap:8px"></div><button type="button" class="btn btn-ghost btn-sm" data-add-link style="align-self:flex-start">${icon('plus', { size: 14 })} Añadir enlace</button></div>
     <div class="field"><label>Intereses</label><div class="interest-grid">${INTERESTS.map((i) => html`<button type="button" class="chip ${st.interests.includes(i) ? 'active' : ''}" data-interest="${i}">${i}</button>`)}</div></div>
   </form>`);
@@ -88,6 +99,7 @@ export function openEditProfile() {
     try {
       const links = st.links.map((l) => ({ label: l.label.trim().slice(0, 30) || 'Enlace', url: safeUrl(l.url.trim()) })).filter((l) => /^https?:\/\//.test(l.url));
       const updated = await api.updateProfile({
+        donateUrl: cleanDonate(form.donate.value),
         displayName: form.displayName.value.trim() || u.username, username: form.username.value.trim(), bio: form.bio.value.trim(), links, interests: st.interests,
         avatarEmoji: st.avatarEmoji, ...(st.avatarFile ? { avatarFile: st.avatarFile } : { avatarUrl: st.avatarUrl || '' }), ...(st.bannerFile ? { bannerFile: st.bannerFile } : {}),
       });
@@ -124,7 +136,7 @@ export async function render(el, ctx) {
     <div class="profile-banner" style="--a1:${a1};--a2:${a2}">${u.bannerUrl ? html`<img ${srcAttr(u.bannerUrl)} alt="">` : ''}</div>
     <div class="profile-head">
       <div class="top">${avatar(u, 'xxl')}<div class="row" style="gap:8px">
-        ${me ? html`<button class="btn btn-outline" data-edit>${icon('edit', { size: 16 })} Editar perfil</button>` : html`${state.user ? html`<button class="icon-btn" data-call-user title="Videollamada" aria-label="Videollamada" style="border:1px solid var(--border-strong)">${icon('video', { size: 18 })}</button><button class="icon-btn" data-dm title="Mensaje" aria-label="Enviar mensaje" style="border:1px solid var(--border-strong)">${icon('mail', { size: 18 })}</button>` : ''}${followBtn(u, { size: 'md' })}`}
+        ${me ? html`<button class="btn btn-outline" data-edit>${icon('edit', { size: 16 })} Editar perfil</button>` : html`${state.user ? html`<button class="icon-btn" data-call-user title="Videollamada" aria-label="Videollamada" style="border:1px solid var(--border-strong)">${icon('video', { size: 18 })}</button><button class="icon-btn" data-dm title="Mensaje" aria-label="Enviar mensaje" style="border:1px solid var(--border-strong)">${icon('mail', { size: 18 })}</button>` : ''}${u.donateUrl ? html`<a class="btn btn-secondary" href="${safeUrl(u.donateUrl)}" target="_blank" rel="noopener noreferrer">💸 Apoyar</a>` : ''}${followBtn(u, { size: 'md' })}`}
       </div></div>
       <div><h1>${u.displayName}${verified(u)}${u.isAdmin ? html` <span class="pill accent" style="vertical-align:middle">🛡️ Admin</span>` : ''}${u.banned ? html` <span class="pill" style="vertical-align:middle;color:var(--danger)">🚫 Suspendida</span>` : ''}</h1><div class="row" style="gap:8px"><span class="dim">@${u.username}</span>${u.followsYou ? html`<span class="follows-you">Te sigue</span>` : ''}</div></div>
       ${u.bio ? html`<div class="md">${renderMarkdown(u.bio, { compact: true })}</div>` : me ? html`<button class="btn btn-ghost btn-sm" data-edit style="align-self:flex-start">${icon('plus', { size: 14 })} Añade una bio</button>` : ''}

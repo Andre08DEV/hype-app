@@ -150,6 +150,11 @@ create index if not exists posts_repost_of_idx on public.posts (repost_of) where
 
 -- v2: post fijado en el perfil
 alter table public.profiles add column if not exists pinned_post_id uuid references public.posts (id) on delete set null;
+-- Enlace de donaciones del perfil (PayPal, Ko-fi, Buy Me a Coffee, Patreon, Stripe, Mercado Pago…)
+alter table public.profiles add column if not exists donate_url text;
+alter table public.profiles drop constraint if exists profiles_donate_url;
+alter table public.profiles add constraint profiles_donate_url check (donate_url is null or donate_url = '' or (donate_url ~ '^https://' and char_length(donate_url) <= 300));
+
 
 create table if not exists public.hypes (
   user_id uuid not null references public.profiles (id) on delete cascade,
@@ -233,10 +238,10 @@ create table if not exists public.notifications (
   created_at timestamptz not null default now(),
   constraint notifications_user_fk foreign key (user_id) references public.profiles (id) on delete cascade,
   constraint notifications_actor_fk foreign key (actor_id) references public.profiles (id) on delete cascade,
-  constraint notifications_type check (type in ('hype', 'comment', 'follow', 'mention', 'project_hype', 'project_comment', 'group_request', 'group_joined', 'system', 'repost', 'quote', 'new_post', 'new_story'))
+  constraint notifications_type check (type in ('hype', 'comment', 'follow', 'mention', 'project_hype', 'project_comment', 'group_request', 'group_joined', 'system', 'repost', 'quote', 'new_post', 'new_story', 'unfollow'))
 );
 alter table public.notifications drop constraint if exists notifications_type;
-alter table public.notifications add constraint notifications_type check (type in ('hype', 'comment', 'follow', 'mention', 'project_hype', 'project_comment', 'group_request', 'group_joined', 'system', 'repost', 'quote', 'new_post', 'new_story'));
+alter table public.notifications add constraint notifications_type check (type in ('hype', 'comment', 'follow', 'mention', 'project_hype', 'project_comment', 'group_request', 'group_joined', 'system', 'repost', 'quote', 'new_post', 'new_story', 'unfollow'));
 create index if not exists notifications_user_idx on public.notifications (user_id, created_at desc);
 
 create table if not exists public.game_scores (
@@ -760,13 +765,20 @@ begin
   if tg_op = 'INSERT' then
     update public.profiles set following_count = following_count + 1 where id = new.follower_id;
     update public.profiles set followers_count = followers_count + 1 where id = new.following_id;
-    if not exists (select 1 from public.notifications n where n.user_id = new.following_id and n.actor_id = new.follower_id and n.type = 'follow') then
-      insert into public.notifications (user_id, actor_id, type) values (new.following_id, new.follower_id, 'follow');
+    -- Aviso de seguir (o de volver a seguir tras dejar de hacerlo); como mucho uno por hora
+    if not exists (select 1 from public.notifications n where n.user_id = new.following_id and n.actor_id = new.follower_id and n.type = 'follow' and n.created_at > now() - interval '1 hour') then
+      insert into public.notifications (user_id, actor_id, type, body) values (new.following_id, new.follower_id, 'follow',
+        case when exists (select 1 from public.notifications n where n.user_id = new.following_id and n.actor_id = new.follower_id and n.type = 'unfollow') then 'again' else '' end);
     end if;
     return new;
   end if;
   update public.profiles set following_count = greatest(following_count - 1, 0) where id = old.follower_id;
   update public.profiles set followers_count = greatest(followers_count - 1, 0) where id = old.following_id;
+  -- (no avisamos si la cuenta se está borrando)
+  if exists (select 1 from public.profiles where id = old.follower_id) and exists (select 1 from public.profiles where id = old.following_id)
+     and not exists (select 1 from public.notifications n where n.user_id = old.following_id and n.actor_id = old.follower_id and n.type = 'unfollow' and n.created_at > now() - interval '1 hour') then
+    insert into public.notifications (user_id, actor_id, type) values (old.following_id, old.follower_id, 'unfollow');
+  end if;
   return old;
 end $$;
 
@@ -1069,7 +1081,7 @@ create policy profiles_select on public.profiles for select using (true);
 drop policy if exists profiles_update on public.profiles;
 create policy profiles_update on public.profiles for update using (id = auth.uid()) with check (id = auth.uid());
 revoke insert, update on public.profiles from anon, authenticated;
-grant update (username, display_name, bio, avatar_url, avatar_emoji, banner_url, links, interests, dm_policy, onboarded, pinned_post_id) on public.profiles to authenticated;
+grant update (username, display_name, bio, avatar_url, avatar_emoji, banner_url, links, interests, dm_policy, onboarded, pinned_post_id, donate_url) on public.profiles to authenticated;
 
 -- Grupos
 drop policy if exists groups_select on public.groups;

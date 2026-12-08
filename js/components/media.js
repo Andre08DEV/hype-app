@@ -109,9 +109,9 @@ export function renderMedia(post, { autoplay = true } = {}) {
     if (m.type === 'video') {
       const ar = m.width && m.height ? `${m.width} / ${m.height}` : '16 / 9';
       return html`<div class="media-item video" style="--ar:${ar}">
-        <video ${srcAttr(m.url)} ${srcAttr(m.poster, 'poster')} class="${f}" controls playsinline preload="metadata" ${s.muteVideos ? 'muted' : ''} ${autoplay && s.autoplayVideos && !s.dataSaver ? 'data-autoplay' : ''} ${s.loopShortVideos && (m.duration || 0) < 60 ? 'loop' : ''} data-vkey="${post.id}:${i}" aria-label="${m.alt || 'Vídeo'}"></video>
+        <video ${srcAttr(m.url)} ${srcAttr(m.poster, 'poster')} class="${f}" controls playsinline preload="metadata" ${s.muteVideos ? 'muted' : ''} ${autoplay && s.autoplayVideos && !s.dataSaver ? 'data-autoplay' : ''} ${s.loopShortVideos && (m.duration || 0) < 60 && !m.clipOf ? 'loop' : ''} data-vkey="${post.id}:${i}" ${m.clipOf ? html`data-clip-start="${m.clipStart}" data-clip-end="${m.clipEnd}"` : ''} aria-label="${m.alt || 'Vídeo'}"></video>
         ${isHD(m) ? html`<span class="media-tag hd right" style="top:8px;bottom:auto">HD</span>` : ''}
-        ${m.duration ? html`<span class="media-tag" style="top:8px;bottom:auto">${formatDuration(m.duration)}</span>` : ''}
+        ${m.duration ? html`<span class="media-tag" style="top:8px;bottom:auto">${m.clipOf ? '✂️ ' : ''}${formatDuration(m.duration)}</span>` : ''}
       </div>`;
     }
     return html`<button type="button" class="media-item" data-action="open-media" data-index="${i}" aria-label="Ver imagen ${i + 1}">
@@ -120,8 +120,22 @@ export function renderMedia(post, { autoplay = true } = {}) {
       ${m.alt ? html`<span class="alt-badge" title="${m.alt}">ALT</span>` : ''}
     </button>`;
   });
-  return html`<div class="media-grid n${media.length}">${items}${blur ? html`<div class="sensitive-cover" data-action="reveal-sensitive" role="button" tabindex="0">${icon('eyeOff', { size: 26 })}<span>Contenido sensible</span><span class="btn btn-white btn-sm">Ver</span></div>` : ''}</div>`;
+  const clip = media.find((m) => m.clipOf);
+  return html`${clip ? html`<a class="clip-from" href="#/post/${clip.clipOf}">✂️ Clip de un vídeo · ver completo</a>` : ''}<div class="media-grid n${media.length}">${items}${blur ? html`<div class="sensitive-cover" data-action="reveal-sensitive" role="button" tabindex="0">${icon('eyeOff', { size: 26 })}<span>Contenido sensible</span><span class="btn btn-white btn-sm">Ver</span></div>` : ''}</div>`;
 }
+
+// ---- Clips: reproducen solo el tramo [inicio, fin] del vídeo original ----
+document.addEventListener('loadedmetadata', (e) => {
+  const v = e.target;
+  if (v instanceof HTMLVideoElement && v.dataset.clipStart) v.currentTime = Number(v.dataset.clipStart) || 0;
+}, true);
+document.addEventListener('timeupdate', (e) => {
+  const v = e.target;
+  if (!(v instanceof HTMLVideoElement) || !v.dataset.clipEnd) return;
+  const s = Number(v.dataset.clipStart) || 0, end = Number(v.dataset.clipEnd) || 0;
+  if (end && v.currentTime >= end) { v.currentTime = s; if (!v.dataset.clipLoop) v.pause(); }
+  else if (v.currentTime < s - 0.5) v.currentTime = s;
+}, true);
 
 // ---- Velocidad por defecto y "seguir por donde ibas" ----
 const POS_KEY = 'hype:vpos';
@@ -131,7 +145,7 @@ document.addEventListener('loadedmetadata', (e) => {
   const v = e.target;
   if (!(v instanceof HTMLVideoElement) || !v.dataset.vkey) return;
   v.playbackRate = Number(state.settings.videoSpeed) || 1;
-  if (state.settings.resumeVideos && v.duration > 60) {
+  if (state.settings.resumeVideos && v.duration > 60 && !v.dataset.clipStart) {
     const t = readPos()[v.dataset.vkey];
     if (t > 5 && t < v.duration - 5) v.currentTime = t;
   }

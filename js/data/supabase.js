@@ -12,7 +12,7 @@ const POST_BASE = `*,author:profiles!posts_author_fk(${PROFILE_COLS}),grp:groups
 const POST_SELECT = POST_BASE;
 
 // Errores de un proyecto que todavía tiene el esquema v1 (sin historias, reposts, etc.).
-const V2_SCHEMA_HINT = /claim_admin|admin_set|admin_strike|app_admin|moderation|strikes|stories|story_views|repost_of|quote_of|repost_count|pinned_post_id|p_quote_of|'media' column of 'messages'|messages\.media|dm-media/i;
+const V2_SCHEMA_HINT = /donate_url|claim_admin|admin_set|admin_strike|app_admin|moderation|strikes|stories|story_views|repost_of|quote_of|repost_count|pinned_post_id|p_quote_of|'media' column of 'messages'|messages\.media|dm-media/i;
 const v2SchemaError = () => {
   const e = new Error('Esta función es nueva: vuelve a ejecutar supabase/schema.sql en tu proyecto de Supabase (es seguro, no borra datos).');
   e.code = 'SCHEMA_V2';
@@ -143,7 +143,7 @@ export class SupabaseBackend {
     if (!r) return null;
     return {
       ...this._profileLite(r), bio: r.bio || '', bannerUrl: r.banner_url || '', links: r.links || [], interests: r.interests || [],
-      dmPolicy: r.dm_policy || 'everyone', onboarded: !!r.onboarded, createdAt: r.created_at, pinnedPostId: r.pinned_post_id || null,
+      dmPolicy: r.dm_policy || 'everyone', onboarded: !!r.onboarded, createdAt: r.created_at, pinnedPostId: r.pinned_post_id || null, donateUrl: r.donate_url || '',
       followers: r.followers_count || 0, following: r.following_count || 0, postsCount: r.posts_count || 0, hypeReceived: r.hype_received || 0,
       isAdmin: !!r.is_admin, banned: !!r.banned, strikes: r.strikes || 0,
     };
@@ -378,7 +378,7 @@ export class SupabaseBackend {
     const row = {};
     if (patch.avatarFile) row.avatar_url = await this.uploadMedia(patch.avatarFile, { folder: 'avatars' });
     if (patch.bannerFile) row.banner_url = await this.uploadMedia(patch.bannerFile, { folder: 'banners' });
-    const map = { username: 'username', displayName: 'display_name', bio: 'bio', avatarUrl: 'avatar_url', avatarEmoji: 'avatar_emoji', bannerUrl: 'banner_url', links: 'links', interests: 'interests', dmPolicy: 'dm_policy', onboarded: 'onboarded', pinnedPostId: 'pinned_post_id' };
+    const map = { username: 'username', displayName: 'display_name', bio: 'bio', avatarUrl: 'avatar_url', avatarEmoji: 'avatar_emoji', bannerUrl: 'banner_url', links: 'links', interests: 'interests', dmPolicy: 'dm_policy', onboarded: 'onboarded', pinnedPostId: 'pinned_post_id', donateUrl: 'donate_url' };
     for (const [k, col] of Object.entries(map)) if (patch[k] !== undefined) row[col] = k === 'username' ? String(patch[k]).toLowerCase() : patch[k];
     const data = await this._q(this.sb.from('profiles').update(row).eq('id', this.uid).select('*').single());
     this.profile = this._profile(data);
@@ -500,7 +500,7 @@ export class SupabaseBackend {
         let poster = typeof m.poster === 'string' ? m.poster : '';
         if (m.file) url = await this.uploadMedia(m.file, { folder: m.type === 'video' ? 'videos' : 'images', onProgress: (p) => onProgress?.(m, p) });
         if (m.poster instanceof Blob) poster = await this.uploadMedia(m.poster, { folder: 'posters' });
-        media.push({ type: m.type, url, poster, alt: m.alt || '', filter: m.filter || 'none', width: m.width || 0, height: m.height || 0, duration: m.duration || 0 });
+        media.push({ type: m.type, url, poster, alt: m.alt || '', filter: m.filter || 'none', width: m.width || 0, height: m.height || 0, duration: m.duration || 0, ...(m.clipOf ? { clipOf: m.clipOf, clipStart: Number(m.clipStart) || 0, clipEnd: Number(m.clipEnd) || 0 } : {}) });
       }
       const poll = part.poll ? { options: part.poll.options, multiple: !!part.poll.multiple, closes_at: new Date(Date.now() + (part.poll.durationHours || 24) * 3600e3).toISOString() } : null;
       out.push({ body: (part.body || '').trim(), media, poll });
@@ -905,7 +905,7 @@ export class SupabaseBackend {
     if (type === 'following') q = q.in('type', ['new_post', 'new_story']);
     const rows = await this._q(q);
     const prefs = state.settings.notify || {};
-    const kindOf = (t) => (t.startsWith('project') ? 'project' : t.startsWith('group') ? 'group' : t === 'quote' ? 'repost' : t.startsWith('new_') ? 'following' : t);
+    const kindOf = (t) => (t.startsWith('project') ? 'project' : t.startsWith('group') ? 'group' : t === 'quote' ? 'repost' : t.startsWith('new_') ? 'following' : t === 'unfollow' ? 'follow' : t);
     const items = rows.slice(0, limit).map((r) => this._notification(r)).filter((n) => prefs[kindOf(n.type)] !== false);
     return { items, hasMore: rows.length > limit };
   }

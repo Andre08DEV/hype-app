@@ -22,7 +22,7 @@ function renderShort(p, idx) {
   const blur = p.sensitive && state.settings.blurSensitive;
   return html`<section class="short" data-post-id="${p.id}" data-idx="${idx}">
     <div class="short-bg" style="${colorVars(null, p.id)}"></div>
-    <video ${srcAttr(v.url)} ${srcAttr(v.poster, 'poster')} class="${filterClass(v.filter)}" style="position:relative;${blur ? 'filter:blur(28px)' : ''}" loop playsinline muted preload="${idx < 2 ? 'auto' : 'metadata'}" aria-label="${v.alt || 'Short'}"></video>
+    <video ${srcAttr(v.url)} ${srcAttr(v.poster, 'poster')} ${v.clipOf ? html`data-clip-start="${v.clipStart}" data-clip-end="${v.clipEnd}" data-clip-loop="1"` : ''} class="${filterClass(v.filter)}" style="position:relative;${blur ? 'filter:blur(28px)' : ''}" loop playsinline muted preload="${idx < 2 ? 'auto' : 'metadata'}" aria-label="${v.alt || 'Short'}"></video>
     <div class="shade"></div>
     <div class="short-info">
       <div class="who">${avatar(a, 'md', { link: true })}<a href="#/u/${encodeURIComponent(a.username || '')}">@${a.username}</a></div>
@@ -58,6 +58,7 @@ function renderPlayable(game, idx) {
 export async function render(el, ctx) {
   el.innerHTML = String(html`<div class="shorts-wrap">
     <div class="short-top"><h1>Shorts</h1><span class="spacer"></span>
+      <button class="icon-btn" data-studio aria-label="Estudio de shorts" title="Estudio: graba con filtros">${icon('video')}</button>
       <button class="icon-btn" data-upload aria-label="Subir short" title="Subir short">${icon('plus')}</button>
       <button class="icon-btn" data-mute aria-label="Silenciar/activar sonido">${icon(state.settings.muteVideos ? 'volumeX' : 'volume')}</button>
     </div>
@@ -175,6 +176,7 @@ export async function render(el, ctx) {
 
   el.addEventListener('click', (e) => {
     if (e.target.closest('[data-upload]')) openShortComposer();
+    if (e.target.closest('[data-studio]')) import('../components/studio.js').then((m) => m.openStudio());
     const mb = e.target.closest('[data-mute]');
     if (mb) {
       muted = !muted;
