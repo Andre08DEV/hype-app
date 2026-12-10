@@ -1195,6 +1195,23 @@ export class SupabaseBackend {
     };
   }
 
+  /** Canal en tiempo real para juegos multijugador (Supabase Realtime broadcast). */
+  gameChannel(name) {
+    const ch = this.sb.channel(`hype-game-${name}`, { config: { broadcast: { self: false, ack: false } } });
+    const fns = new Set();
+    const queue = [];
+    let ready = false;
+    ch.on('broadcast', { event: 'msg' }, ({ payload }) => fns.forEach((fn) => fn(payload)));
+    const send = (msg) => ch.send({ type: 'broadcast', event: 'msg', payload: msg }).catch?.(() => {});
+    ch.subscribe((status) => { if (status === 'SUBSCRIBED') { ready = true; queue.splice(0).forEach(send); } });
+    return {
+      online: true,
+      send: (msg) => { if (ready) send(msg); else queue.push(msg); },
+      onMessage: (fn) => { fns.add(fn); return () => fns.delete(fn); },
+      close: () => { this.sb.removeChannel(ch); },
+    };
+  }
+
   // compatibilidad con la API local
   hasLocalAccount() { return false; }
   async resetAll() { throw new Error('No disponible en modo nube'); }

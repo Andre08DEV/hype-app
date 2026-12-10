@@ -86,7 +86,7 @@ export async function render(el, ctx) {
       const parts = [];
       for (const p of items) {
         parts.push(renderShort(p, idx++));
-        if (idx % PLAYABLE_EVERY === PLAYABLE_EVERY - 1) parts.push(renderPlayable(GAMES[playableTurn++ % GAMES.length], idx++));
+        if (idx % PLAYABLE_EVERY === PLAYABLE_EVERY - 1) { const PL = GAMES.filter((g) => !g.board); parts.push(renderPlayable(PL[playableTurn++ % PL.length], idx++)); }
       }
       const frag = toFragment(html`${parts}`);
       const nodes = [...frag.children];

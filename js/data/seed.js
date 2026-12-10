@@ -124,3 +124,20 @@ export const LONG_VIDEOS = [
   { id: 'post-long-sintel', author: 'u-valen', agoH: 30, hype: 148, url: `${GTV}/Sintel.mp4`, poster: `${GTV}/images/Sintel.jpg`, duration: 888, body: '**Sintel** 🐉 cortometraje de animación (Blender Foundation, CC BY). La iluminación de las escenas de nieve es una clase de color. #animación #diseño' },
   { id: 'post-long-steel', author: 'u-diego', agoH: 52, hype: 97, url: `${GTV}/TearsOfSteel.mp4`, poster: `${GTV}/images/TearsOfSteel.jpg`, duration: 734, body: '**Tears of Steel** 🤖 efectos visuales y robots, todo con herramientas libres. ¿Qué escena os gustó más? #vfx #cine' },
 ];
+
+// Más gente en la comunidad (se añaden también a los datos demo ya existentes).
+export const MORE_PEOPLE = [
+  { id: 'u-martin', username: 'martin.ajedrez', displayName: 'Martín Ortega', avatarEmoji: '♞', bio: 'Ajedrez de club · **1200 de Elo** y subiendo 📈 Si me ganas en Juegos → Ajedrez, te invito a un café ☕', interests: ['juegos', 'ajedrez'], followers: 1460,
+    posts: [{ id: 'post-martin-1', agoH: 3, hype: 88, body: '♟️ Ya podéis jugar contra mí en **Juegos → Ajedrez**. Tengo 1200 de Elo, así que no os confiéis… aunque a veces me como una horquilla 😅 #ajedrez #juegos' },
+      { id: 'post-martin-2', agoH: 40, hype: 54, body: 'Consejo de ajedrez del día: antes de mover, pregúntate **¿qué amenaza mi rival?** Con eso ya ganas a la mitad de la gente de 1000 Elo. #ajedrez' }] },
+  { id: 'u-lucia', username: 'lucia.pixel', displayName: 'Lucía Fernández', avatarEmoji: '🐣', bio: 'Aprendiendo de todo: ajedrez, dibujo digital y japonés. Novata orgullosa 🌱', interests: ['diseño', 'ajedrez', 'libros'], followers: 640,
+    posts: [{ id: 'post-lucia-1', agoH: 7, hype: 61, body: 'Hoy perdí 5 partidas seguidas contra Martín 🙃 pero en la sexta casi le gano. ¡Progreso! #ajedrez #aprendiendo' }] },
+  { id: 'u-camila', username: 'cami.runs', displayName: 'Camila Torres', avatarEmoji: '🦊', bio: 'Corredora de montaña 🏔️ · fotos de rutas · café solo', interests: ['deportes', 'fotografía', 'viajes'], followers: 2210,
+    posts: [{ id: 'post-camila-1', agoH: 11, hype: 132, body: 'Ruta de 21 km esta mañana 🏃‍♀️ Las piernas dicen que no, la cabeza dice que mañana repetimos. ¿Alguien más entrena para el trail de primavera? #deportes #trail' }] },
+  { id: 'u-tomas', username: 'tomas.ia', displayName: 'Tomás Rivas', avatarEmoji: '🧠', bio: 'Ingeniero de IA. Escribo hilos sobre cómo funcionan las cosas por dentro.', interests: ['ia', 'dev', 'ciencia'], followers: 3890,
+    posts: [{ id: 'post-tomas-1', agoH: 20, hype: 176, body: '¿Cómo «piensa» un bot de ajedrez? Mira miles de jugadas futuras (**búsqueda alfa-beta**) y puntúa cada posición: material, casillas buenas para cada pieza, seguridad del rey… El de Hype corre en tu navegador 🤯 #ia #ajedrez' }] },
+  { id: 'u-nora', username: 'nora.cocina', displayName: 'Nora Gil', avatarEmoji: '🧁', bio: 'Repostería sin complicaciones. Recetas en 3 pasos 🍰', interests: ['recetas', 'shorts'], followers: 1975,
+    posts: [{ id: 'post-nora-1', agoH: 15, hype: 97, body: 'Galletas de avena en 3 pasos 🍪\n1. Mezcla 2 plátanos maduros + 1 taza de avena\n2. Añade chips de chocolate\n3. Horno 180 °C, 15 min\n¡Y listo! #recetas' }] },
+  { id: 'u-iker', username: 'iker.beats', displayName: 'Iker Sanz', avatarEmoji: '🎸', bio: 'Guitarra, pedales y mucho ruido. Toco en bares los viernes 🎶', interests: ['música'], followers: 1120,
+    posts: [{ id: 'post-iker-1', agoH: 26, hype: 73, body: 'Nuevo riff grabado con el móvil en el ensayo 🎸 ¿Le pongo batería o lo dejo crudo? #música' }] },
+];
