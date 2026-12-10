@@ -95,6 +95,7 @@ export async function runGame(host, gameId, { fullscreen = false, onExit = null,
 export function openGameModal(gameId) {
   const meta = gameById(gameId);
   if (!meta) return;
+  if (meta.board) { navigate(`/juegos/${gameId}`); return; }
   const host = document.createElement('div');
   let game = null;
   const m = openModal({ title: html`${meta.emoji} ${meta.title}`, content: host, size: 'lg', className: 'full-mobile', onClose: () => game?.destroy() });
@@ -120,9 +121,20 @@ async function renderHub(el) {
   boards.innerHTML = String(html`${GAMES.map((g, i) => html`<div><div class="row small bold" style="margin-bottom:6px">${g.emoji} ${g.title}</div>${leaderboardHtml(rows[i], g)}</div>`)}`);
 }
 
-async function renderGame(el, id) {
+async function renderGame(el, id, ctx = {}) {
   const meta = gameById(id);
   if (!meta) { navigate('/juegos', { replace: true }); return null; }
+  if (meta.board) {
+    el.innerHTML = String(html`<div class="view-header"><button class="icon-btn" data-back aria-label="Volver">${icon('arrowLeft')}</button><h1>${meta.emoji} ${meta.title}</h1></div>
+      <div class="view-body col" style="gap:16px"><div class="card card-pad" data-host></div>
+      <div class="card card-pad"><div class="card-title">${icon('trophy', { size: 18 })} Ranking · Elo más alto vencido</div><div data-board><div class="spinner"></div></div></div>
+      <div class="card card-pad"><div class="card-title">${icon('info', { size: 18 })} Cómo se juega</div><p class="muted small">${meta.how}</p></div></div>`);
+    el.querySelector('[data-back]').onclick = () => back('/juegos');
+    api.leaderboard(id, 10).catch(() => []).then((rows) => { el.querySelector('[data-board]').innerHTML = String(leaderboardHtml(rows, meta)); });
+    const { mountChess } = await import('../games/chess-ui.js');
+    const g = mountChess(el.querySelector('[data-host]'), { room: ctx.query?.sala || null });
+    return () => g.destroy();
+  }
   el.innerHTML = String(html`<div class="view-header"><button class="icon-btn" data-back aria-label="Volver">${icon('arrowLeft')}</button><h1>${meta.emoji} ${meta.title}</h1></div>
     <div class="view-body col" style="gap:16px">
       <div data-host></div>
@@ -137,6 +149,6 @@ async function renderGame(el, id) {
 }
 
 export function render(el, ctx) {
-  if (ctx.params.id) return renderGame(el, ctx.params.id);
+  if (ctx.params.id) return renderGame(el, ctx.params.id, ctx);
   return renderHub(el);
 }

@@ -3,7 +3,7 @@
 import { bus, state, postKinds } from '../core/store.js';
 import { uuid, extractTags, extractMentions, normalize, pick, shuffle, excerpt, slugify, sleep } from '../core/utils.js';
 import { putBlob, clearBlobs } from './media-store.js';
-import { BOTS, POSTS, GROUPS, PROJECTS, SHORT_VIDEOS, DEMO_STORIES, LONG_VIDEOS } from './seed.js';
+import { BOTS, POSTS, GROUPS, PROJECTS, SHORT_VIDEOS, DEMO_STORIES, LONG_VIDEOS, MORE_PEOPLE } from './seed.js';
 
 const DB_KEY = 'hype:db:v1';
 const H = 3600e3, D = 24 * H;
@@ -161,6 +161,15 @@ export class LocalBackend {
     d.admin ||= { claimedBy: null, claimedAt: null };
     d.strikes ||= [];
     d.bannedWords ||= [];
+    for (const u of MORE_PEOPLE) {
+      if (!d.users[u.id]) {
+        d.users[u.id] = { id: u.id, username: u.username, displayName: u.displayName, bio: u.bio, avatarUrl: '', avatarEmoji: u.avatarEmoji, bannerUrl: '', links: [], interests: u.interests, dmPolicy: 'everyone', verified: false, isBot: true, createdAt: nowIso(90 * D), followersBase: u.followers };
+      }
+      for (const p of u.posts) {
+        if (d.posts.some((x) => x.id === p.id)) continue;
+        d.posts.push({ id: p.id, kind: 'post', authorId: u.id, body: p.body, media: [], poll: null, groupId: null, projectId: null, game: null, threadRootId: null, threadIndex: 0, threadCount: 1, visibility: 'public', sensitive: false, tags: extractTags(p.body), hypeCount: p.hype, commentCount: 0, repostCount: 0, repostOf: null, quoteOf: null, createdAt: nowIso(p.agoH * H), editedAt: null });
+      }
+    }
     for (const v of LONG_VIDEOS) {
       if (d.posts.some((p) => p.id === v.id) || !d.users[v.author]) continue;
       d.posts.push({
@@ -1416,6 +1425,19 @@ export class LocalBackend {
     const me = this._requireMe();
     const conversationId = await this.openConversation(botId);
     bus.emit('call:incoming', { id: uuid(), conversationId, callerId: botId, calleeId: me.id, kind, status: 'ringing', createdAt: nowIso(), simulated: true, other: this._profile(this.db.users[botId]) });
+  }
+
+  /** Multijugador en modo demo: pestañas del mismo navegador (BroadcastChannel). */
+  gameChannel(name) {
+    const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(`hype-game-${name}`) : null;
+    const fns = new Set();
+    if (bc) bc.onmessage = (e) => fns.forEach((fn) => fn(e.data));
+    return {
+      online: false,
+      send: (msg) => bc?.postMessage(msg),
+      onMessage: (fn) => { fns.add(fn); return () => fns.delete(fn); },
+      close: () => bc?.close(),
+    };
   }
 
   async markConversationRead(conversationId) {
