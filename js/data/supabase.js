@@ -12,7 +12,7 @@ const POST_BASE = `*,author:profiles!posts_author_fk(${PROFILE_COLS}),grp:groups
 const POST_SELECT = POST_BASE;
 
 // Errores de un proyecto que todavía tiene el esquema v1 (sin historias, reposts, etc.).
-const V2_SCHEMA_HINT = /donate_url|claim_admin|admin_set|admin_strike|app_admin|moderation|strikes|stories|story_views|repost_of|quote_of|repost_count|pinned_post_id|p_quote_of|'media' column of 'messages'|messages\.media|dm-media/i;
+const V2_SCHEMA_HINT = /chess_|donate_url|claim_admin|admin_set|admin_strike|app_admin|moderation|strikes|stories|story_views|repost_of|quote_of|repost_count|pinned_post_id|p_quote_of|'media' column of 'messages'|messages\.media|dm-media/i;
 const v2SchemaError = () => {
   const e = new Error('Esta función es nueva: vuelve a ejecutar supabase/schema.sql en tu proyecto de Supabase (es seguro, no borra datos).');
   e.code = 'SCHEMA_V2';
@@ -1193,6 +1193,55 @@ export class SupabaseBackend {
       onMessage: (fn) => { fns.add(fn); return () => fns.delete(fn); },
       close: () => { this.sb.removeChannel(ch); },
     };
+  }
+
+  // ---------------- ajedrez multijugador ----------------
+  _chessGame(r) {
+    return {
+      id: r.id, whiteId: r.white_id, blackId: r.black_id, createdBy: r.created_by, status: r.status, moves: r.moves || [],
+      result: r.result, reason: r.reason, drawOffer: r.draw_offer, createdAt: r.created_at, updatedAt: r.updated_at,
+      white: r.white ? this._profileLite(r.white) : null, black: r.black ? this._profileLite(r.black) : null,
+    };
+  }
+
+  _chessSelect() { return `*,white:profiles!chess_games_white_id_fkey(${PROFILE_COLS}),black:profiles!chess_games_black_id_fkey(${PROFILE_COLS})`; }
+
+  async chessInvite(userId, myColor = 'w') {
+    const uid = this._requireUser();
+    if (userId === uid) throw new Error('No puedes retarte a ti');
+    const row = { white_id: myColor === 'w' ? uid : userId, black_id: myColor === 'w' ? userId : uid, created_by: uid };
+    const { data, error } = await this.sb.from('chess_games').insert(row).select(this._chessSelect()).single();
+    if (error) { if (this._isSchemaError(error) || /chess_games/.test(error.message || '')) throw v2SchemaError(); throw this._err(error); }
+    return this._chessGame(data);
+  }
+
+  async chessGames() {
+    this._requireUser();
+    const { data, error } = await this.sb.from('chess_games').select(this._chessSelect()).order('updated_at', { ascending: false }).limit(40);
+    if (error) { if (this._isSchemaError(error)) throw v2SchemaError(); throw this._err(error); }
+    return data.map((r) => this._chessGame(r));
+  }
+
+  async chessGame(id) {
+    const r = await this._q(this.sb.from('chess_games').select(this._chessSelect()).eq('id', id).maybeSingle());
+    if (!r) throw new Error('Partida no encontrada');
+    return this._chessGame(r);
+  }
+
+  async chessRespond(id, accept) { await this._q(this.sb.rpc('chess_respond', { p_game: id, p_accept: !!accept })); }
+  async chessMove(id, uci, ply) { await this._q(this.sb.rpc('chess_move', { p_game: id, p_uci: uci, p_ply: ply })); }
+  async chessFinish(id, result, reason) { await this._q(this.sb.rpc('chess_finish', { p_game: id, p_result: result, p_reason: reason })); }
+  async chessOfferDraw(id) { await this._q(this.sb.rpc('chess_offer_draw', { p_game: id })); }
+
+  /** Avisa de cambios de una partida: tiempo real si funciona y, por si acaso, consulta cada 3 s. */
+  watchChess(id, cb) {
+    let stopped = false, last = '';
+    const fire = (g) => { const k = `${g.status}|${g.moves.length}|${g.drawOffer}|${g.result}`; if (k !== last) { last = k; cb(g); } };
+    const ch = this.sb.channel(`hype-chess-${id}-${Math.random().toString(36).slice(2, 6)}`)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'chess_games', filter: `id=eq.${id}` }, () => { this.chessGame(id).then(fire).catch(() => {}); })
+      .subscribe();
+    const poll = setInterval(() => { if (!stopped && document.visibilityState === 'visible') this.chessGame(id).then(fire).catch(() => {}); }, 3000);
+    return () => { stopped = true; clearInterval(poll); this.sb.removeChannel(ch); };
   }
 
   /** Canal en tiempo real para juegos multijugador (Supabase Realtime broadcast). */

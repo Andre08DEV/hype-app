@@ -1450,3 +1450,11 @@ a.quote-card:hover { border-color: var(--accent); background: var(--surface-3); 
 .chess-moves { margin: 0; padding: 6px 8px 6px 34px; max-height: 220px; overflow-y: auto; border-radius: var(--r-sm); background: var(--surface-2); font-family: var(--mono); font-size: .82rem; }
 .chess-moves li { padding: 2px 0; }
 .chess-moves li span { display: inline-block; min-width: 72px; }
+.chess-online { display: grid; gap: 10px; }
+.chess-friends { display: flex; gap: 10px; overflow-x: auto; padding: 2px; }
+.chess-friend { position: relative; display: grid; justify-items: center; gap: 4px; width: 64px; flex-shrink: 0; font-size: .72rem; font-weight: 700; color: var(--text-2); }
+.chess-friend span { max-width: 64px; }
+.chess-friend i { position: absolute; top: -2px; right: 6px; font-style: normal; font-size: .8rem; }
+.chess-friend:hover .avatar { box-shadow: 0 0 0 2px var(--text-2); }
+.chess-game-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--r-sm); background: var(--surface-2); }
+.chess-game-row .meta { flex: 1; min-width: 0; line-height: 1.25; }

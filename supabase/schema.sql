@@ -238,10 +238,10 @@ create table if not exists public.notifications (
   created_at timestamptz not null default now(),
   constraint notifications_user_fk foreign key (user_id) references public.profiles (id) on delete cascade,
   constraint notifications_actor_fk foreign key (actor_id) references public.profiles (id) on delete cascade,
-  constraint notifications_type check (type in ('hype', 'comment', 'follow', 'mention', 'project_hype', 'project_comment', 'group_request', 'group_joined', 'system', 'repost', 'quote', 'new_post', 'new_story', 'unfollow'))
+  constraint notifications_type check (type in ('hype', 'comment', 'follow', 'mention', 'project_hype', 'project_comment', 'group_request', 'group_joined', 'system', 'repost', 'quote', 'new_post', 'new_story', 'unfollow', 'chess_invite'))
 );
 alter table public.notifications drop constraint if exists notifications_type;
-alter table public.notifications add constraint notifications_type check (type in ('hype', 'comment', 'follow', 'mention', 'project_hype', 'project_comment', 'group_request', 'group_joined', 'system', 'repost', 'quote', 'new_post', 'new_story', 'unfollow'));
+alter table public.notifications add constraint notifications_type check (type in ('hype', 'comment', 'follow', 'mention', 'project_hype', 'project_comment', 'group_request', 'group_joined', 'system', 'repost', 'quote', 'new_post', 'new_story', 'unfollow', 'chess_invite'));
 create index if not exists notifications_user_idx on public.notifications (user_id, created_at desc);
 
 create table if not exists public.game_scores (
@@ -1479,6 +1479,95 @@ drop trigger if exists stories_notify_followers on public.stories;
 create trigger stories_notify_followers after insert on public.stories for each row execute function public.tg_notify_followers_story();
 
 -- ---------------------------------------------------------------------
+-- 7c. AJEDREZ MULTIJUGADOR: retos por username/amigos y partidas guardadas
+-- ---------------------------------------------------------------------
+create table if not exists public.chess_games (
+  id uuid primary key default gen_random_uuid(),
+  white_id uuid not null references public.profiles (id) on delete cascade,
+  black_id uuid not null references public.profiles (id) on delete cascade,
+  created_by uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  status text not null default 'invited',
+  moves text[] not null default '{}',
+  result text,
+  reason text,
+  draw_offer uuid,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint chess_status check (status in ('invited', 'active', 'finished', 'declined', 'canceled')),
+  constraint chess_players check (white_id <> black_id)
+);
+create index if not exists chess_white_idx on public.chess_games (white_id, updated_at desc);
+create index if not exists chess_black_idx on public.chess_games (black_id, updated_at desc);
+
+alter table public.chess_games enable row level security;
+drop policy if exists chess_select on public.chess_games;
+create policy chess_select on public.chess_games for select to authenticated using (auth.uid() in (white_id, black_id));
+drop policy if exists chess_insert on public.chess_games;
+create policy chess_insert on public.chess_games for insert to authenticated
+  with check (created_by = auth.uid() and auth.uid() in (white_id, black_id) and status = 'invited' and moves = '{}' and not public.is_user_banned(auth.uid()));
+grant select, insert on public.chess_games to authenticated;
+
+create or replace function public.tg_chess_invite()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.notifications (user_id, actor_id, type, body)
+  values (case when new.created_by = new.white_id then new.black_id else new.white_id end, new.created_by, 'chess_invite', new.id::text);
+  return new;
+end $$;
+drop trigger if exists chess_invite_notify on public.chess_games;
+create trigger chess_invite_notify after insert on public.chess_games for each row execute function public.tg_chess_invite();
+
+create or replace function public.chess_respond(p_game uuid, p_accept boolean)
+returns void language plpgsql security definer set search_path = public as $$
+declare g public.chess_games;
+begin
+  select * into g from public.chess_games where id = p_game for update;
+  if not found or auth.uid() not in (g.white_id, g.black_id) then raise exception 'Partida no encontrada'; end if;
+  if g.status <> 'invited' then raise exception 'Este reto ya no está pendiente'; end if;
+  if auth.uid() = g.created_by then
+    update public.chess_games set status = 'canceled', updated_at = now() where id = p_game;
+  else
+    update public.chess_games set status = case when p_accept then 'active' else 'declined' end, updated_at = now() where id = p_game;
+  end if;
+end $$;
+
+create or replace function public.chess_move(p_game uuid, p_uci text, p_ply integer)
+returns void language plpgsql security definer set search_path = public as $$
+declare g public.chess_games; v_turn uuid;
+begin
+  if p_uci !~ '^[a-h][1-8][a-h][1-8][qrbn]?$' then raise exception 'Jugada no válida'; end if;
+  select * into g from public.chess_games where id = p_game for update;
+  if not found or auth.uid() not in (g.white_id, g.black_id) then raise exception 'Partida no encontrada'; end if;
+  if g.status <> 'active' then raise exception 'La partida no está en juego'; end if;
+  if p_ply <> cardinality(g.moves) + 1 then raise exception 'Jugada fuera de turno (recarga la partida)'; end if;
+  v_turn := case when cardinality(g.moves) % 2 = 0 then g.white_id else g.black_id end;
+  if v_turn <> auth.uid() then raise exception 'No es tu turno'; end if;
+  update public.chess_games set moves = moves || p_uci, draw_offer = null, updated_at = now() where id = p_game;
+end $$;
+
+create or replace function public.chess_finish(p_game uuid, p_result text, p_reason text)
+returns void language plpgsql security definer set search_path = public as $$
+declare g public.chess_games;
+begin
+  if p_result not in ('1-0', '0-1', '½-½') then raise exception 'Resultado no válido'; end if;
+  select * into g from public.chess_games where id = p_game for update;
+  if not found or auth.uid() not in (g.white_id, g.black_id) then raise exception 'Partida no encontrada'; end if;
+  if g.status <> 'active' then return; end if;
+  -- tablas de mutuo acuerdo: solo si el rival las había ofrecido
+  if p_reason = 'agreement' and (g.draw_offer is null or g.draw_offer = auth.uid()) then raise exception 'No hay oferta de tablas'; end if;
+  update public.chess_games set status = 'finished', result = p_result, reason = left(p_reason, 60), updated_at = now() where id = p_game;
+end $$;
+
+create or replace function public.chess_offer_draw(p_game uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  update public.chess_games set draw_offer = auth.uid(), updated_at = now()
+  where id = p_game and status = 'active' and auth.uid() in (white_id, black_id);
+end $$;
+
+grant execute on function public.chess_respond(uuid, boolean), public.chess_move(uuid, text, integer), public.chess_finish(uuid, text, text), public.chess_offer_draw(uuid) to authenticated;
+
+-- ---------------------------------------------------------------------
 -- 8. REALTIME (posts nuevos, contadores en vivo, notificaciones y mensajes)
 -- ---------------------------------------------------------------------
 
@@ -1487,7 +1576,7 @@ declare
   t text;
 begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
-    foreach t in array array['posts', 'notifications', 'messages', 'calls'] loop
+    foreach t in array array['posts', 'notifications', 'messages', 'calls', 'chess_games'] loop
       begin
         execute format('alter publication supabase_realtime add table public.%I', t);
       exception when duplicate_object then
