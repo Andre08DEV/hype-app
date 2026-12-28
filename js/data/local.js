@@ -161,6 +161,7 @@ export class LocalBackend {
     d.admin ||= { claimedBy: null, claimedAt: null };
     d.strikes ||= [];
     d.bannedWords ||= [];
+    d.chessGames ||= [];
     for (const u of MORE_PEOPLE) {
       if (!d.users[u.id]) {
         d.users[u.id] = { id: u.id, username: u.username, displayName: u.displayName, bio: u.bio, avatarUrl: '', avatarEmoji: u.avatarEmoji, bannerUrl: '', links: [], interests: u.interests, dmPolicy: 'everyone', verified: false, isBot: true, createdAt: nowIso(90 * D), followersBase: u.followers };
@@ -1426,6 +1427,87 @@ export class LocalBackend {
     const conversationId = await this.openConversation(botId);
     bus.emit('call:incoming', { id: uuid(), conversationId, callerId: botId, calleeId: me.id, kind, status: 'ringing', createdAt: nowIso(), simulated: true, other: this._profile(this.db.users[botId]) });
   }
+
+  // ---------------- ajedrez multijugador (demo: las personas de ejemplo aceptan y juegan) ----------------
+  _chessOut(g) { return { ...structuredClone(g), white: this._profile(this.db.users[g.whiteId]), black: this._profile(this.db.users[g.blackId]) }; }
+
+  _chessSave(g) { g.updatedAt = nowIso(); this._persist(); bus.emit('chess:update', this._chessOut(g)); }
+
+  async chessInvite(userId, myColor = 'w') {
+    const me = this._checkAllowed();
+    if (userId === me.id) throw new Error('No puedes retarte a ti');
+    if (!this.db.users[userId]) throw new Error('Usuario no encontrado');
+    const g = { id: uuid(), whiteId: myColor === 'w' ? me.id : userId, blackId: myColor === 'w' ? userId : me.id, createdBy: me.id, status: 'invited', moves: [], result: null, reason: null, drawOffer: null, createdAt: nowIso(), updatedAt: nowIso() };
+    this.db.chessGames.unshift(g);
+    this._persist();
+    if (this.db.users[userId].isBot) this._later(() => { if (g.status === 'invited') { g.status = 'active'; this._chessSave(g); this._chessBotTurn(g); } }, 1500);
+    return this._chessOut(g);
+  }
+
+  async chessGames() { const me = this._requireMe(); return this.db.chessGames.filter((g) => g.whiteId === me.id || g.blackId === me.id).map((g) => this._chessOut(g)); }
+
+  async chessGame(id) { const g = this.db.chessGames.find((x) => x.id === id); if (!g) throw new Error('Partida no encontrada'); return this._chessOut(g); }
+
+  async chessRespond(id, accept) {
+    const me = this._requireMe(); const g = this.db.chessGames.find((x) => x.id === id);
+    if (!g || g.status !== 'invited') throw new Error('Este reto ya no está pendiente');
+    g.status = me.id === g.createdBy ? 'canceled' : accept ? 'active' : 'declined';
+    this._chessSave(g);
+  }
+
+  async chessMove(id, uci, ply) {
+    const me = this._requireMe(); const g = this.db.chessGames.find((x) => x.id === id);
+    if (!g || g.status !== 'active') throw new Error('La partida no está en juego');
+    if (ply !== g.moves.length + 1) throw new Error('Jugada fuera de turno (recarga la partida)');
+    if ((g.moves.length % 2 === 0 ? g.whiteId : g.blackId) !== me.id) throw new Error('No es tu turno');
+    g.moves.push(uci); g.drawOffer = null;
+    this._chessSave(g);
+    this._chessBotTurn(g);
+  }
+
+  async _chessBotTurn(g) {
+    const botId = g.moves.length % 2 === 0 ? g.whiteId : g.blackId;
+    if (g.status !== 'active' || !this.db.users[botId]?.isBot) return;
+    const { Chess, botMove } = await import('../games/chess-engine.js');
+    const level = { 'u-martin': 'martin', 'u-lucia': 'lucia', 'u-camila': 'camila', 'u-tomas': 'tomas' }[botId] || 'martin';
+    this._later(() => {
+      if (g.status !== 'active') return;
+      const c = new Chess(); for (const m of g.moves) c.playUci(m);
+      const st = c.status(); if (st.over) return;
+      const mv = botMove(c.fen(), level, c.positions);
+      if (!mv) return;
+      c.playUci(mv); g.moves.push(mv);
+      const after = c.status();
+      if (after.over) { g.status = 'finished'; g.result = after.result; g.reason = after.reason; }
+      this._chessSave(g);
+    }, 900 + Math.random() * 900);
+  }
+
+  async chessFinish(id, result, reason) {
+    const me = this._requireMe(); const g = this.db.chessGames.find((x) => x.id === id);
+    if (!g || g.status !== 'active') return;
+    if (reason === 'agreement' && (!g.drawOffer || g.drawOffer === me.id)) throw new Error('No hay oferta de tablas');
+    Object.assign(g, { status: 'finished', result, reason });
+    this._chessSave(g);
+  }
+
+  async chessOfferDraw(id) {
+    const me = this._requireMe(); const g = this.db.chessGames.find((x) => x.id === id);
+    if (!g || g.status !== 'active') return;
+    const other = g.whiteId === me.id ? g.blackId : g.whiteId;
+    if (this.db.users[other]?.isBot) { // la persona de ejemplo acepta tablas solo si va perdiendo material
+      const { Chess } = await import('../games/chess-engine.js');
+      const c = new Chess(); for (const m of g.moves) c.playUci(m);
+      if (c.turn !== (g.whiteId === other ? 'w' : 'b')) c.turn = c.turn === 'w' ? 'b' : 'w';
+      const accept = c.evaluate() < -150;
+      this._later(() => { if (accept) Object.assign(g, { status: 'finished', result: '½-½', reason: 'agreement' }); this._chessSave(g); }, 1200);
+      if (!accept) this._later(() => bus.emit('chess:declined-draw', { id }), 1200);
+      return;
+    }
+    g.drawOffer = me.id; this._chessSave(g);
+  }
+
+  watchChess(id, cb) { return bus.on('chess:update', (g) => { if (g.id === id) cb(g); }); }
 
   /** Multijugador en modo demo: pestañas del mismo navegador (BroadcastChannel). */
   gameChannel(name) {

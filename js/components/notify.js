@@ -10,6 +10,7 @@ export function describeNotification(n) {
     case 'quote': return { emoji: '💬', cls: 'n-comment', text: `${who} citó tu post`, href: postHref };
     case 'new_post': return { emoji: n.post?.video ? '🎬' : n.post?.kind === 'short' ? '📱' : '📢', cls: 'n-follow', text: `${who} publicó ${n.post?.kind === 'short' ? 'un short' : n.post?.video ? 'un vídeo nuevo' : 'un post nuevo'}`, href: postHref };
     case 'new_story': return { emoji: '⭕', cls: 'n-follow', text: `${who} subió una historia`, href: '#/' };
+    case 'chess_invite': return { emoji: '♟️', cls: 'n-follow', text: `${who} te reta a una partida de ajedrez`, href: n.body ? `#/juegos/chess?partida=${encodeURIComponent(n.body)}` : '#/juegos/chess' };
     case 'unfollow': return { emoji: '💔', cls: 'n-mention', text: `${who} dejó de seguirte`, href: n.actor ? `#/u/${encodeURIComponent(n.actor.username)}` : '' };
     case 'follow': return { emoji: n.body === 'again' ? '🔁' : '👋', cls: 'n-follow', text: n.body === 'again' ? `${who} volvió a seguirte` : `${who} empezó a seguirte`, href: n.actor ? `#/u/${encodeURIComponent(n.actor.username)}` : '' };
     case 'project_hype': return { emoji: '🚀', cls: 'n-hype', text: `${who} le dio hype a tu proyecto${n.project ? ` «${n.project.name}»` : ''}`, href: n.project ? `#/p/${n.project.id}` : '' };

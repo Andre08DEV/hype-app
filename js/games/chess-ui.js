@@ -5,7 +5,7 @@ import { icon } from '../core/icons.js';
 import { state } from '../core/store.js';
 import { api } from '../data/api.js';
 import { toast, toastError, openModal, confirmDialog } from '../core/ui.js';
-import { copyText, uuid } from '../core/utils.js';
+import { uuid } from '../core/utils.js';
 import { avatar } from '../components/common.js';
 import { requireUser } from '../components/session.js';
 import { Chess, BOTS, WHITE, BLACK, sqName, sqIndex } from './chess-engine.js';
@@ -34,7 +34,7 @@ function think(fen, bot, positions) {
   });
 }
 
-export function mountChess(host, { room = null } = {}) {
+export function mountChess(host, { room = null } = {}) { // room = { partida, retar }
   let game = null, destroyed = false, cleanup = [];
   // asiento = cuenta + pestaña (así puedes probarlo entre dos pestañas; recargar conserva el asiento)
   const tab = (() => { try { let t = sessionStorage.getItem('hype:chess-tab'); if (!t) { t = uuid().slice(0, 8); sessionStorage.setItem('hype:chess-tab', t); } return t; } catch { return uuid().slice(0, 8); } })();
@@ -51,12 +51,12 @@ export function mountChess(host, { room = null } = {}) {
         <div class="segmented">${[['w', '⚪ Blancas'], ['b', '⚫ Negras'], ['r', '🎲 Al azar']].map(([v, l]) => html`<button type="button" data-color="${v}" class="${v === pickColor ? 'active' : ''}">${l}</button>`)}</div>
         <button class="btn btn-primary" data-play-bot>${icon('play', { size: 16 })} Jugar</button></div>
       <h3>Multijugador</h3>
-      <div class="row-wrap" style="gap:10px">
-        <button class="btn btn-secondary" data-online-create>🌐 Crear sala online</button>
-        <form class="row" data-online-join style="gap:6px"><input class="input" name="code" maxlength="8" placeholder="Código" style="width:120px;text-transform:uppercase" aria-label="Código de sala"><button class="btn btn-secondary" type="submit">Unirme</button></form>
-        <button class="btn btn-ghost" data-local-2p>👥 Dos jugadores en este dispositivo</button>
-      </div>
-      ${api.mode === 'local' ? html`<p class="tiny dim">En modo demo, las salas online funcionan entre pestañas de este navegador. Con la nube (Supabase) juegas con cualquiera, en cualquier dispositivo.</p>` : ''}
+      <div class="chess-online" data-online>${state.user ? html`
+        <form class="row" data-challenge-user style="gap:6px;flex-wrap:wrap"><div class="input-group" style="flex:1;min-width:180px">${icon('at', { size: 18 })}<input class="input search-input" name="u" placeholder="Reta a alguien por su username…" autocomplete="off" aria-label="Username"></div><button class="btn btn-primary" type="submit">♟️ Retar</button></form>
+        <div class="small bold">Tus amigos</div><div class="chess-friends no-scrollbar" data-friends><div class="spinner sm"></div></div>
+        <div class="small bold">Tus partidas</div><div class="col" data-games style="gap:6px"><div class="spinner sm"></div></div>`
+        : html`<a class="btn btn-secondary" href="#/bienvenida">Inicia sesión para retar a tus amigos</a>`}</div>
+      <button class="btn btn-ghost" data-local-2p style="justify-self:start">👥 Dos jugadores en este dispositivo</button>
     </div>`);
     host.onclick = (e) => {
       const b = e.target.closest('[data-bot]');
@@ -65,9 +65,56 @@ export function mountChess(host, { room = null } = {}) {
       if (c) { pickColor = c.dataset.color; $$('[data-color]', host).forEach((x) => x.classList.toggle('active', x === c)); return; }
       if (e.target.closest('[data-play-bot]')) { const col = pickColor === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : pickColor; start({ mode: 'bot', bot: pickBot, myColor: col }); return; }
       if (e.target.closest('[data-local-2p]')) { start({ mode: 'local' }); return; }
-      if (e.target.closest('[data-online-create]')) { if (requireUser('jugar online')) online(Math.random().toString(36).slice(2, 8).toUpperCase(), true); }
+      const fr = e.target.closest('[data-friend]');
+      if (fr) { challenge(fr.dataset.friend); return; }
+      const open = e.target.closest('[data-open-game]');
+      if (open) { openOnline(open.dataset.openGame); return; }
+      const resp = e.target.closest('[data-respond]');
+      if (resp) { const [id, v] = resp.dataset.respond.split(':'); api.chessRespond(id, v === '1').then(() => { if (v === '1') openOnline(id); else loadLobby(); }).catch(toastError); }
     };
-    $('[data-online-join]', host).onsubmit = (e) => { e.preventDefault(); const code = e.target.code.value.trim().toUpperCase(); if (code && requireUser('jugar online')) online(code, false); };
+    $('[data-challenge-user]', host)?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = e.target.u.value.trim().replace(/^@/, '').toLowerCase();
+      if (!name) return;
+      try { const p = await api.getProfile(name); challenge(p.id, p); } catch { toastError(new Error(`No existe @${name}`)); }
+    });
+    loadLobby();
+  }
+
+  async function loadLobby() {
+    if (!state.user) return;
+    const fh = $('[data-friends]', host), gh = $('[data-games]', host);
+    try {
+      const [following, followers] = await Promise.all([api.listFollowing(state.user.id), api.listFollowers(state.user.id)]);
+      const mutual = new Set(followers.map((p) => p.id));
+      const friends = following.sort((a, b) => (mutual.has(b.id) ? 1 : 0) - (mutual.has(a.id) ? 1 : 0)).slice(0, 30);
+      if (fh) fh.innerHTML = friends.length ? String(html`${friends.map((p) => html`<button type="button" class="chess-friend" data-friend="${p.id}" title="Retar a @${p.username}">${avatar(p, 'md')}<span class="truncate">${p.displayName.split(' ')[0]}</span>${mutual.has(p.id) ? html`<i title="Os seguís">🤝</i>` : ''}</button>`)}`) : '<span class="small dim">Sigue a gente para verla aquí, o reta a alguien por su username.</span>';
+    } catch { if (fh) fh.innerHTML = ''; }
+    try {
+      const games = (await api.chessGames()).filter((g) => ['invited', 'active'].includes(g.status) || Date.now() - new Date(g.updatedAt).getTime() < 3 * 864e5);
+      const uid = state.user.id;
+      if (gh) gh.innerHTML = games.length ? String(html`${games.map((g) => {
+        const rival = g.whiteId === uid ? g.black : g.white;
+        const mine = g.createdBy === uid;
+        const turn = g.status === 'active' && (g.moves.length % 2 === 0 ? g.whiteId : g.blackId) === uid;
+        return html`<div class="chess-game-row">${avatar(rival, 'sm')}<span class="meta"><b>@${rival?.username}</b><br><span class="tiny dim">${g.status === 'invited' ? (mine ? 'Esperando respuesta…' : '¡Te ha retado!') : g.status === 'active' ? (turn ? '🟢 Te toca' : 'Le toca') : g.status === 'finished' ? `Terminada · ${g.result}` : g.status === 'declined' ? 'Rechazada' : 'Cancelada'}</span></span>
+          ${g.status === 'invited' && !mine ? html`<button class="btn btn-primary btn-sm" data-respond="${g.id}:1">Aceptar</button><button class="btn btn-ghost btn-sm" data-respond="${g.id}:0">Rechazar</button>`
+            : g.status === 'invited' ? html`<button class="btn btn-ghost btn-sm" data-respond="${g.id}:0">Cancelar</button>`
+            : html`<button class="btn btn-secondary btn-sm" data-open-game="${g.id}">${g.status === 'active' ? 'Jugar' : 'Ver'}</button>`}</div>`;
+      })}`) : '<span class="small dim">Aún no tienes partidas online.</span>';
+    } catch (err) { if (gh) gh.innerHTML = String(html`<span class="small dim">${err.message}</span>`); }
+  }
+
+  async function challenge(userId, prof = null) {
+    if (!requireUser('retar')) return;
+    const p = prof || await api.getProfileById(userId).catch(() => null);
+    const color = await new Promise((resolve) => {
+      let res = null;
+      const m = openModal({ title: `Retar a @${p?.username || ''}`, size: 'sm', onClose: () => resolve(res), content: html`<div class="col" style="gap:10px"><p class="small muted">Le llegará un aviso y la partida aparecerá en su lista. Podéis jugar cada uno desde su dispositivo, aunque no estéis a la vez.</p><div class="row" style="gap:8px;justify-content:center">${[['w', '⚪ Blancas'], ['b', '⚫ Negras'], ['r', '🎲 Al azar']].map(([v, l]) => html`<button class="btn btn-secondary" data-c="${v}">${l}</button>`)}</div></div>` });
+      m.body.addEventListener('click', (e) => { const b = e.target.closest('[data-c]'); if (b) { res = b.dataset.c === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : b.dataset.c; m.close(); } });
+    });
+    if (!color) return;
+    try { const g = await api.chessInvite(userId, color); toast(`Reto enviado a @${p?.username} ♟️`, { type: 'success' }); openOnline(g.id); } catch (err) { toastError(err); }
   }
 
   // ---------- Partida ----------
@@ -86,7 +133,7 @@ export function mountChess(host, { room = null } = {}) {
     if (!game || game.over) return false;
     if (game.mode === 'local') return true;
     if (game.mode === 'bot') return game.chess.turn === game.myColor;
-    return game.myColor && game.chess.turn === game.myColor;
+    return game.myColor && game.row?.status === 'active' && game.chess.turn === game.myColor;
   };
 
   function paint() {
@@ -113,8 +160,8 @@ export function mountChess(host, { room = null } = {}) {
         ${player(bottom, game.flipped ? BLACK : WHITE)}
       </div>
       <div class="chess-side">
-        <div class="chess-status" data-status>${game.over ? html`<b>${game.over.text}</b>` : game.mode === 'online' && !game.myColor ? (game.started ? '👀 Estás viendo la partida' : '⏳ Esperando rival…') : st.check ? html`<b>¡Jaque!</b> Mueven ${g.turn === WHITE ? 'blancas' : 'negras'}` : html`Mueven ${g.turn === WHITE ? 'blancas' : 'negras'}${game.busy ? ' · pensando… 🤔' : ''}`}</div>
-        ${game.room ? html`<div class="chess-room"><span class="small">Sala <b>${game.room}</b></span><button class="btn btn-ghost btn-sm" data-copy>${icon('link', { size: 14 })} Copiar enlace</button>${state.user ? html`<button class="btn btn-ghost btn-sm" data-invite>${icon('send', { size: 14 })} Invitar</button>` : ''}</div>` : ''}
+        <div class="chess-status" data-status>${game.over ? html`<b>${game.over.text}</b>` : game.mode === 'online' && game.row?.status === 'invited' ? '⏳ Esperando a que acepte el reto…' : game.mode === 'online' && game.row?.status === 'declined' ? 'Reto rechazado' : game.mode === 'online' && !game.myColor ? '👀 Estás viendo la partida' : st.check ? html`<b>¡Jaque!</b> Mueven ${g.turn === WHITE ? 'blancas' : 'negras'}` : html`Mueven ${g.turn === WHITE ? 'blancas' : 'negras'}${game.busy ? ' · pensando… 🤔' : ''}`}</div>
+
         <div class="chess-chat" data-chat></div>
         <ol class="chess-moves">${game.moves.reduce((rows, mv, i) => { if (i % 2 === 0) rows.push([mv]); else rows[rows.length - 1].push(mv); return rows; }, []).map((r) => html`<li><span>${r[0]}</span><span>${r[1] || ''}</span></li>`)}</ol>
         <div class="row-wrap" style="gap:6px">
@@ -136,6 +183,7 @@ export function mountChess(host, { room = null } = {}) {
 
   function finish(text, result) {
     game.over = { text, result };
+    if (game.mode === 'online' && game.myColor && game.row?.status === 'active' && !/rendiste/.test(text)) api.chessFinish(game.id, result, text.split(' · ')[0]).catch(() => {});
     paint();
     if (game.mode === 'bot') {
       const bot = BOTS.find((b) => b.id === game.bot);
@@ -152,7 +200,7 @@ export function mountChess(host, { room = null } = {}) {
     const mv = g.playUci(uci);
     if (!mv) return null;
     game.moves.push(mv.san); game.last = mv; game.sel = -1;
-    if (game.mode === 'online' && !remote) game.ch.send({ t: 'move', uci, n: game.moves.length });
+    if (game.mode === 'online' && !remote) sendOnlineMove(uci);
     const st = g.status();
     if (st.over) finish(`${st.reason} · ${st.result}`, st.result);
     else {
@@ -207,7 +255,7 @@ export function mountChess(host, { room = null } = {}) {
       return;
     }
     if (e.target.closest('[data-flip]')) { game.flipped = !game.flipped; paint(); return; }
-    if (e.target.closest('[data-menu]')) { if (game.mode === 'online' || game.over || game.moves.length === 0 || await confirmDialog({ title: '¿Salir de la partida?', confirmText: 'Salir' })) menu(); return; }
+    if (e.target.closest('[data-menu]')) { if (game.mode === 'online') { history.replaceState(null, '', '#/juegos/chess'); menu(); return; } if ( game.over || game.moves.length === 0 || await confirmDialog({ title: '¿Salir de la partida?', confirmText: 'Salir' })) menu(); return; }
     if (e.target.closest('[data-undo]')) {
       if (game.busy) return;
       const g = game.chess;
@@ -218,98 +266,59 @@ export function mountChess(host, { room = null } = {}) {
     if (e.target.closest('[data-resign]')) {
       if (!(await confirmDialog({ title: '¿Rendirte?', confirmText: 'Rendirme', danger: true }))) return;
       const result = game.myColor === 'w' ? '0-1' : '1-0';
-      if (game.mode === 'online') game.ch.send({ t: 'resign', color: game.myColor });
+      if (game.mode === 'online') api.chessFinish(game.id, result, 'resign').catch(toastError);
       finish(`Te rendiste · ${result}`, result); return;
     }
-    if (e.target.closest('[data-draw]')) { game.ch.send({ t: 'draw-offer', color: game.myColor }); toast('Has ofrecido tablas 🤝'); return; }
+    if (e.target.closest('[data-draw]')) { api.chessOfferDraw(game.id).then(() => toast('Has ofrecido tablas 🤝')).catch(toastError); return; }
     if (e.target.closest('[data-again]')) {
-      if (game.mode === 'online') { game.ch.send({ t: 'rematch' }); if (game.host) rematch(); else toast('Revancha pedida: espera al anfitrión'); return; }
+      if (game.mode === 'online') { const rival = game.myColor === 'w' ? game.row.blackId : game.row.whiteId; api.chessInvite(rival, game.myColor === 'w' ? 'b' : 'w').then((g) => { toast('Revancha enviada ♟️'); openOnline(g.id); }).catch(toastError); return; }
       start({ mode: game.mode, bot: game.bot, myColor: game.mode === 'bot' ? (game.myColor === 'w' ? 'b' : 'w') : undefined });
       return;
     }
-    if (e.target.closest('[data-copy]')) { if (await copyText(roomLink(game.room))) toast('Enlace de la sala copiado 📋', { type: 'success' }); return; }
-    if (e.target.closest('[data-invite]')) invite(game.room);
   });
 
-  // ---------- Online ----------
-  const roomLink = (code) => `${location.origin}${location.pathname}#/juegos/chess?sala=${code}`;
-
-  async function invite(code) {
-    let convs = [];
-    try { convs = await api.listConversations(); } catch (err) { toastError(err); return; }
-    if (!convs.length) { toast('Aún no tienes chats. Copia el enlace y compártelo.'); return; }
-    const m = openModal({ title: 'Invitar a una partida', size: 'sm', content: html`<div class="col" style="margin:-18px">${convs.map((c) => html`<button type="button" class="user-row" data-conv="${c.id}" style="width:100%;text-align:left">${avatar(c.other, 'md')}<span class="meta"><b>${c.other?.displayName}</b><br><span class="dim small">@${c.other?.username}</span></span></button>`)}</div>` });
-    m.body.addEventListener('click', async (e) => {
-      const b = e.target.closest('[data-conv]');
-      if (!b) return;
-      try { await api.sendMessage(b.dataset.conv, `♟️ ¡Te reto a una partida de ajedrez! Entra aquí: ${roomLink(code)}`); toast('Invitación enviada ✉️', { type: 'success' }); m.close(); } catch (err) { toastError(err); }
-    });
+  // ---------- Online (partida guardada en la base de datos) ----------
+  async function openOnline(id) {
+    stop();
+    let row;
+    try { row = await api.chessGame(id); } catch (err) { toastError(err); menu(); return; }
+    const uid = state.user?.id;
+    game = { chess: new Chess(), sel: -1, last: null, flipped: row.blackId === uid, over: null, moves: [], mode: 'online', id, row, myColor: row.whiteId === uid ? 'w' : row.blackId === uid ? 'b' : null, white: row.white ? { ...row.white, name: row.white.displayName } : null, black: row.black ? { ...row.black, name: row.black.displayName } : null, pending: false };
+    const sync = (r) => {
+      if (!game || game.id !== id) return;
+      game.row = r;
+      if (r.moves.length < game.moves.length) { game.chess = new Chess(); game.moves = []; }
+      for (const u of r.moves.slice(game.moves.length)) { const mv = game.chess.playUci(u); if (mv) { game.moves.push(mv.san); game.last = mv; } }
+      const st = game.chess.status();
+      if (r.status === 'finished' && !game.over) game.over = { text: `${{ agreement: 'Tablas de mutuo acuerdo', resign: 'Abandono' }[r.reason] || r.reason || 'Partida terminada'} · ${r.result}`, result: r.result };
+      else if (st.over && r.status === 'active' && game.myColor && !game.over) { game.over = { text: `${st.reason} · ${st.result}`, result: st.result }; api.chessFinish(id, st.result, st.reason).catch(() => {}); }
+      if (r.drawOffer && r.drawOffer !== uid && game.myColor && !game.over && !game.askedDraw) {
+        game.askedDraw = true;
+        confirmDialog({ title: 'Te ofrecen tablas 🤝', message: '¿Aceptas el empate?', confirmText: 'Aceptar tablas' }).then((yes) => { if (yes) api.chessFinish(id, '½-½', 'agreement').catch(toastError); });
+      }
+      if (!r.drawOffer) game.askedDraw = false;
+      paint();
+    };
+    sync(row);
+    const off = api.watchChess(id, sync);
+    const offDecl = (await import('../core/store.js')).bus.on('chess:declined-draw', (x) => { if (x.id === id) toast('Han rechazado las tablas'); });
+    cleanup.push(off, offDecl);
   }
 
-  function online(code, isHost) {
-    stop();
-    const ch = api.gameChannel(`chess-${code}`);
-    const self = me();
-    game = { chess: new Chess(), sel: -1, last: null, flipped: false, over: null, moves: [], mode: 'online', room: code, ch, host: isHost, myColor: null, started: false, white: isHost ? self : null, black: null, seats: { w: isHost ? self : null, b: null } };
-    if (isHost) game.myColor = 'w';
-    const broadcastState = () => ch.send({ t: 'state', seats: game.seats, moves: game.chess.history.length ? game.uciLog : [], over: game.over });
-    game.uciLog = [];
-    const origApply = apply;
-    const off = ch.onMessage((msg) => {
-      if (!game || game.ch !== ch) return;
-      if (msg.t === 'hello' && game.host) {
-        if (!game.seats.b && msg.player.id !== game.seats.w.id) { game.seats.b = msg.player; game.started = true; toast(`${msg.player.name} se ha unido ♟️`); }
-        game.white = game.seats.w; game.black = game.seats.b;
-        broadcastState(); paint();
-      } else if (msg.t === 'state' && !game.host) {
-        game.seats = msg.seats; game.white = msg.seats.w; game.black = msg.seats.b;
-        game.myColor = msg.seats.w?.id === self.id ? 'w' : msg.seats.b?.id === self.id ? 'b' : null;
-        game.flipped = game.myColor === 'b';
-        game.started = !!msg.seats.b;
-        if ((msg.moves || []).length > game.uciLog.length) { game.chess = new Chess(); game.moves = []; game.uciLog = []; for (const u of msg.moves) { const mv = game.chess.playUci(u); if (mv) { game.moves.push(mv.san); game.uciLog.push(u); game.last = mv; } } }
-        if (msg.over && !game.over) game.over = msg.over;
-        paint();
-      } else if (msg.t === 'move' && msg.n === game.uciLog.length + 1) {
-        game.uciLog.push(msg.uci); origApply(msg.uci, { remote: true });
-      } else if (msg.t === 'resign') {
-        const result = msg.color === 'w' ? '0-1' : '1-0';
-        finish(`${msg.color === 'w' ? 'Blancas' : 'Negras'} se rinden · ${result}`, result);
-      } else if (msg.t === 'draw-offer' && game.myColor && msg.color !== game.myColor) {
-        confirmDialog({ title: 'Te ofrecen tablas', message: '¿Aceptas el empate?', confirmText: 'Aceptar tablas' }).then((yes) => { if (yes) { ch.send({ t: 'draw-accept' }); finish('Tablas de mutuo acuerdo · ½-½', '½-½'); } });
-      } else if (msg.t === 'draw-accept') {
-        finish('Tablas de mutuo acuerdo · ½-½', '½-½');
-      } else if (msg.t === 'rematch' && game.host) {
-        rematch();
-      } else if (msg.t === 'restart') {
-        game.seats = msg.seats; game.white = msg.seats.w; game.black = msg.seats.b;
-        game.myColor = msg.seats.w?.id === self.id ? 'w' : msg.seats.b?.id === self.id ? 'b' : null;
-        game.flipped = game.myColor === 'b';
-        game.chess = new Chess(); game.moves = []; game.uciLog = []; game.over = null; game.last = null; paint();
-      }
-    });
-    function rematch() {
-      game.seats = { w: game.seats.b, b: game.seats.w };
-      game.white = game.seats.w; game.black = game.seats.b;
-      game.myColor = game.seats.w?.id === self.id ? 'w' : 'b';
-      game.flipped = game.myColor === 'b';
-      game.chess = new Chess(); game.moves = []; game.uciLog = []; game.over = null; game.last = null;
-      ch.send({ t: 'restart', seats: game.seats });
-      paint();
+  // Las jugadas online se guardan en la base de datos
+  async function sendOnlineMove(uci) {
+    const n = game.chess.history.length;
+    try { await api.chessMove(game.id, uci, n); } catch (err) {
+      toastError(err);
+      const r = await api.chessGame(game.id).catch(() => null);
+      if (r) { game.chess = new Chess(); game.moves = []; game.over = null; for (const u of r.moves) { const mv = game.chess.playUci(u); if (mv) game.moves.push(mv.san); } paint(); }
     }
-    // las jugadas propias también van al registro de la sala
-    apply = (uci, o = {}) => { if (!o.remote) game.uciLog.push(uci); return origApply(uci, o); };
-    cleanup.push(() => { off(); ch.close(); apply = origApply; });
-    if (!isHost) {
-      ch.send({ t: 'hello', player: self });
-      const retry = setInterval(() => { if (game?.started || game?.ch !== ch) clearInterval(retry); else ch.send({ t: 'hello', player: self }); }, 2500);
-      cleanup.push(() => clearInterval(retry));
-    }
-    paint();
-    if (isHost) toast(`Sala ${code} creada. Comparte el enlace o invita por mensaje ✉️`);
   }
 
   function stop() { cleanup.splice(0).forEach((f) => f()); game = null; host.onclick = null; }
 
-  if (room) { if (requireUser('jugar online')) online(String(room).toUpperCase(), false); else menu(); } else menu();
+  if (room?.partida && state.user) openOnline(room.partida);
+  else if (room?.retar && state.user) { menu(); api.getProfile(room.retar).then((p) => challenge(p.id, p)).catch(() => toastError(new Error(`No existe @${room.retar}`))); }
+  else menu();
   return { destroy() { destroyed = true; stop(); } };
 }

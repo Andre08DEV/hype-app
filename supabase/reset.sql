@@ -12,6 +12,7 @@
 drop trigger if exists on_auth_user_created on auth.users;
 
 drop table if exists
+  public.chess_games,
   public.strikes,
   public.moderation,
   public.app_admin,
@@ -49,6 +50,11 @@ cascade;
 drop function if exists
   public.handle_new_user(),
   public.claim_admin(text),
+  public.tg_chess_invite(),
+  public.chess_respond(uuid, boolean),
+  public.chess_move(uuid, text, integer),
+  public.chess_finish(uuid, text, text),
+  public.chess_offer_draw(uuid),
   public.admin_strike(uuid, text),
   public.admin_set_ban(uuid, boolean),
   public.admin_set_banned_words(text[]),

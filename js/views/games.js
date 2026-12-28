@@ -132,7 +132,7 @@ async function renderGame(el, id, ctx = {}) {
     el.querySelector('[data-back]').onclick = () => back('/juegos');
     api.leaderboard(id, 10).catch(() => []).then((rows) => { el.querySelector('[data-board]').innerHTML = String(leaderboardHtml(rows, meta)); });
     const { mountChess } = await import('../games/chess-ui.js');
-    const g = mountChess(el.querySelector('[data-host]'), { room: ctx.query?.sala || null });
+    const g = mountChess(el.querySelector('[data-host]'), { room: { partida: ctx.query?.partida || null, retar: ctx.query?.retar || null } });
     return () => g.destroy();
   }
   el.innerHTML = String(html`<div class="view-header"><button class="icon-btn" data-back aria-label="Volver">${icon('arrowLeft')}</button><h1>${meta.emoji} ${meta.title}</h1></div>
